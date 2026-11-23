@@ -2,645 +2,266 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<title>Solar System</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Micah Sellers</title>
+<link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
+<link rel="icon" type="image/png" sizes="512x512" href="icons/favicon-512.png">
+<link rel="apple-touch-icon" sizes="180x180" href="icons/apple-touch-icon.png">
+<meta name="description" content="Micah Sellers, mechatronics and robotics engineering student at the University of Alberta.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Fira+Sans:wght@200;300&display=swap" rel="stylesheet">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<script defer src="https://cloud.umami.is/script.js" data-website-id="1aeccdb0-679f-4dd8-a84f-d0da7af9dc44"></script>
+<script>
+// dark from 8 pm to 7 am in the visitor's local time; runs before first paint so there's no flash,
+// and flips on its own if the page is left open across 7:00 or 20:00
+let themeTimer = 0;
+function theme() {
+  const d = new Date(), h = d.getHours();
+  document.documentElement.dataset.theme = h >= 20 || h < 7 ? "dark" : "light";
+  const next = new Date(d); next.setMinutes(0, 0, 0);
+  next.setHours(h < 7 ? 7 : h < 20 ? 20 : 31);                 // 31 = 7 am tomorrow
+  clearTimeout(themeTimer); themeTimer = setTimeout(theme, next - d + 500);
+}
+theme();
+// coming back with the browser's Back button restores a frozen copy of the page without
+// re-running scripts; re-check the clock so it's never showing a stale theme
+addEventListener("pageshow", (e) => { if (e.persisted) theme(); });
+</script>
 <style>
+:root{--paper:#E9EBE8;--ink:#202326;--dim:#7E8488;--faint:#BCC1BF;--pad:clamp(20px,4vw,48px)}
+:root{color-scheme:light}
+:root[data-theme="dark"]{color-scheme:dark;--paper:#17191B;--ink:#E2E5E2;--dim:#8B9195;--faint:#474C4F}
 *{margin:0;padding:0;box-sizing:border-box}
-body{background:#000;overflow:hidden}
-canvas{display:block;cursor:default}
+html,body{height:100%;overflow:hidden;background:var(--paper);color:var(--ink)}
+body{font:14px/1.6 'IBM Plex Mono',ui-monospace,Menlo,Consolas,monospace;-webkit-font-smoothing:antialiased}
+a{color:inherit;text-decoration:none}
+a:focus-visible{outline:1px solid var(--ink);outline-offset:3px}
+
+body{display:grid;place-items:center}
+/* a fixed-size stage in the middle of the screen; shrinks on small viewports, never grows past this */
+main{width:min(100%,880px);height:min(100vh,580px);height:min(100dvh,580px);display:grid;
+  grid-template-columns:minmax(0,40ch) minmax(0,1fr);grid-template-rows:auto minmax(0,1fr) auto;
+  column-gap:clamp(32px,6vw,72px);padding:var(--pad);
+  margin-bottom:clamp(0px,calc(100dvh - 580px),8vh)}
+header{grid-column:1/-1}
+h1{font:inherit;font-weight:500}
+header p{color:var(--dim)}
+
+/* project index */
+.work{grid-column:1;align-self:center;list-style:none}
+.work a{display:flex;justify-content:space-between;gap:2ch;padding:3px 0;transition:color .15s}
+.work span{color:var(--dim);transition:color .15s}
+.work.live a,.work.live span{color:var(--faint)}
+.work.live a.on{color:var(--ink)}
+.work.live a.on span{color:var(--dim)}
+
+/* preview slot */
+/* fixed-size slot: whatever plays in it can't move the layout. The frame is pinned at its
+   top-left and any larger bake spills down and right; the description sits at a fixed spot below. */
+.preview{grid-column:2;align-self:center;display:grid;grid-template-rows:312px 6.4em;row-gap:16px}
+/* glyph size follows the bake: any cols x rows is scaled to fit the 360 x 312 slot (--cols/--rows set from the JSON) */
+.preview pre{--cols:100;--rows:48;width:calc(var(--cols) * .6em);height:calc(var(--rows) * 1.0833em);overflow:visible;
+  font-size:min(calc(360px / (var(--cols) * .6)),calc(312px / (var(--rows) * 1.0833)));line-height:1.0833;font-family:'IBM Plex Mono',ui-monospace,Menlo,Consolas,monospace;white-space:pre;color:var(--ink);user-select:none}
+.preview p{max-width:40ch;color:var(--dim)}
+
+footer{grid-column:1;display:flex;flex-wrap:wrap;gap:0 3ch}
+footer a{color:var(--dim);transition:color .15s}
+footer a:hover{color:var(--ink)}
+
+/* corner door to the ASCII solar system */
+.orrery{position:fixed;right:0;bottom:0;z-index:30;display:block;width:125px;height:125px;overflow:hidden;background:#000;
+  border-radius:100% 0 0 0;
+  transition:width .28s cubic-bezier(.2,.9,.3,1),height .28s cubic-bezier(.2,.9,.3,1);
+  animation:orreryIn .7s .3s backwards}
+@keyframes orreryIn{from{opacity:0;transform:translate(30px,30px)}}
+.orrery:hover,.orrery:focus-visible{width:200px;height:200px}
+.orrery:focus-visible{outline-offset:-6px;border-radius:100% 0 0 0}
+.orrery canvas{position:absolute;right:0;bottom:0;width:170px;height:170px;display:block}  /* drawn at 212, shown at 80% */
+@media (hover:none){.orrery{width:90px;height:90px}}
+
+/* phones: headline, then the frame, then the project list, then its description */
+@media (max-width:720px){
+  main{height:100vh;height:100dvh;margin-bottom:0;grid-template-columns:1fr;
+    grid-template-rows:auto min(312px,calc((100vw - 2 * var(--pad)) * .8667),calc(100dvh - 400px)) auto minmax(0,1fr) auto;   /* frame row: fixed per screen, not per bake */row-gap:clamp(12px,3dvh,24px)}
+  .preview{display:contents}
+  .preview pre{grid-row:2;justify-self:center;align-self:start;
+    font-size:min(calc(360px / (var(--cols) * .6)),calc((100vw - 2 * var(--pad)) / (var(--cols) * .6)),calc((100dvh - 400px) / (var(--rows) * 1.0833)))}   /* fit width and height */
+  .work{grid-row:3;align-self:start}
+  .preview p{grid-row:4;overflow:hidden}
+  footer{grid-row:5;padding-right:90px}
+  /* no hover on touch: keep the tapped project highlighted */
+  .work a,.work span{color:var(--faint)}
+  .work a.on{color:var(--ink)}
+  .work a.on span{color:var(--dim)}
+}
+@media (prefers-reduced-motion:reduce){.orrery{animation:none;transition:none}}
 </style>
 </head>
 <body>
-<canvas id="c"></canvas>
+<main>
+  <header>
+    <h1>Micah Sellers</h1>
+    <p>Mechatronics engineering | University of Alberta | class of 2029.</p>
+  </header>
+
+  <!-- Edit projects here. data-frames: a turntable baked by tools/ascii-bake from the project's STL.
+       No href: the lines only drive the preview. tabindex keeps them reachable by keyboard. -->
+  <ul class="work" id="work">
+    <li><a tabindex="0" data-frames="models/robot.json"
+      data-desc="Sensor acquisition and adaptive layer height control on a FANUC robot WAAM cell with a Lincoln Power Wave.">adaptive layer height <span>robot</span></a></li>
+    <li><a tabindex="0" data-frames="models/thermalvideo.json"
+      data-desc="Thermal imaging pipeline for wire arc additive manufacturing at the Canadian Centre for Welding and Joining.">waam thermal pipeline <span>thermal camera</span></a></li>
+    <li><a tabindex="0" data-frames="models/260car.json"
+      data-desc="Omnidirectional warehouse delivery robot for my mechatronics design course: mecanum drive, four NEMA 17 steppers, dual-core Pico W firmware with BLE control.">mctr 260 robot <span>mechatronics</span></a></li>
+  </ul>
+
+  <div class="preview" aria-hidden="true">
+    <pre id="ascii"></pre>
+    <p id="desc"></p>
+  </div>
+
+  <footer>
+    <a href="https://github.com/micah-sellers">github</a>
+    <a href="https://www.linkedin.com/in/micah-sellers">linkedin</a>
+    <a href="mailto:micahjtsws@gmail.com">email</a>
+  </footer>
+</main>
+
+<a class="orrery" id="orrery" href="solar-system.html" aria-label="Open the ASCII solar system"><canvas id="orreryCanvas" width="212" height="212" aria-hidden="true"></canvas></a>
+
 <script>
-const CW=10,CH=16;
-const cvs=document.getElementById('c');
-const ctx=cvs.getContext('2d');
-let GW,GH;
-function resize(){cvs.width=innerWidth;cvs.height=innerHeight;GW=Math.floor(cvs.width/CW);GH=Math.floor(cvs.height/CH);}
-resize();addEventListener('resize',resize);
+const $ = (id) => document.getElementById(id);
+const REDUCED = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-// --- vec3 ---
-const add=(a,b)=>[a[0]+b[0],a[1]+b[1],a[2]+b[2]];
-const sub=(a,b)=>[a[0]-b[0],a[1]-b[1],a[2]-b[2]];
-const mul=(a,s)=>[a[0]*s,a[1]*s,a[2]*s];
-const dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
-const len2=a=>dot(a,a);
-const len=a=>Math.sqrt(len2(a));
-const norm=a=>{const l=len(a);return l<1e-9?[0,1,0]:mul(a,1/l);};
-const cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
-const lerp=(a,b,t)=>a+(b-a)*t;
-const lv=(a,b,t)=>[lerp(a[0],b[0],t),lerp(a[1],b[1],t),lerp(a[2],b[2],t)];
-const clamp=(x,lo,hi)=>Math.max(lo,Math.min(hi,x));
+/* ===================================================================== 1. project preview
+   Plays turntable frames baked offline by tools/ascii-bake (path-traced from each project's
+   STL). Switching projects decodes the new one out of noise, same language as the corner. */
+(() => {
+  const list = $("work"), pre = $("ascii"), desc = $("desc"), links = [...list.querySelectorAll("a")];
+  const GIB = "!@#$%^&*=+[]{}|;:<>?/~";
+  const hash = (a, b) => { let h = Math.imul(a, 374761393) ^ Math.imul(b, 668265263); h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
 
-// --- hash ---
-function hash32(x,y,s){
-  let h=(Math.imul(x,374761393)^Math.imul(y,1376312589)^Math.imul(s,2654435761))>>>0;
-  h=Math.imul(h^(h>>>13),1540483477)>>>0;
-  return(h^(h>>>15))>>>0;
-}
-const fhash=(x,y,s)=>hash32(x,y,s)/0xFFFFFFFF;
-
-// smooth trilinear noise
-function sNoise(x,y,z){
-  const ix=Math.floor(x),iy=Math.floor(y),iz=Math.floor(z);
-  const fx=x-ix,fy=y-iy,fz=z-iz;
-  const ux=fx*fx*(3-2*fx),uy=fy*fy*(3-2*fy),uz=fz*fz*(3-2*fz);
-  return lerp(lerp(lerp(fhash(ix,iy,iz),    fhash(ix+1,iy,iz),   ux),
-                   lerp(fhash(ix,iy+1,iz),  fhash(ix+1,iy+1,iz), ux),uy),
-              lerp(lerp(fhash(ix,iy,iz+1),  fhash(ix+1,iy,iz+1), ux),
-                   lerp(fhash(ix,iy+1,iz+1),fhash(ix+1,iy+1,iz+1),ux),uy),uz);
-}
-
-const RAMP=' .`\'^"-~:;Il!i><+_?][}{1)(|/tfjrxnuvczXYUJCLQ0OZmwqpdbkhao*#MW&8%B@$';
-
-// --- scene bodies ---
-const BODIES=[
-  {id:0,name:'Sol',    pos:[0,0,0],   r:6.0,  orbitR:0,   col:[255,200,80],  cs:'*@#$%&8!+~',  sun:true,
-   desc:['THE SUN','Our star','G-type main seq','1.4M km diameter','Surface 5500 C','Core 15 million C','Plasma and fusion']},
-  {id:1,name:'Mercury',pos:[18,0,0],  r:0.30, orbitR:18,  col:[180,158,136], cs:'.-:;!|~',   spd:0.030,ph:0,
-   desc:['MERCURY','Smallest planet','No atmosphere','Extreme temps','Iron core inside','Dense and hot','Cratered surface']},
-  {id:2,name:'Venus',  pos:[30,0,0],  r:0.55, orbitR:30,  col:[230,200,140], cs:'oO0Q@&*',   spd:0.018,ph:1.0,
-   desc:['VENUS','Hottest planet','Thick CO2 air','462C surface','Slow rotation','Retrograde spin','Sulfur clouds thick']},
-  {id:3,name:'Earth',  pos:[42,0,0],  r:0.60, orbitR:42,  col:[80,150,220],  cs:'+x*=#~.',   spd:0.012,ph:2.0,
-   desc:['EARTH','Our home world','Liquid oceans','Oxygen in air','Plate tectonics','One large moon','Life everywhere']},
-  {id:4,name:'Mars',   pos:[57,0,0],  r:0.45, orbitR:57,  col:[210,90,70],   cs:'v^<>|/!',   spd:0.007,ph:3.8,
-   desc:['MARS','The red planet','Thin CO2 air','Olympus Mons','Two small moons','Ancient riverbeds','Cold red desert']},
-  {id:5,name:'Jupiter',pos:[114,0,0], r:1.90, orbitR:114, col:[200,175,140], cs:')(-=+~#',   spd:0.047,ph:5.0,
-   desc:['JUPITER','Largest planet','Great Red Spot','95 known moons','Strong radiation','Fast 10hr day','Gas and ice core']},
-  {id:6,name:'Saturn', pos:[180,0,0], r:1.50, orbitR:180, col:[210,190,150], cs:'O0oG@8Q',   spd:0.024,ph:1.5,
-   hasRing:true,ringR1:1.90,ringR2:3.30,
-   desc:['SATURN','Ringed wonder','Ice and rock rings','146 known moons','Hexagonal storm','Low density body','Gas giant twin']},
-  {id:7,name:'Uranus', pos:[255,0,0], r:1.10, orbitR:255, col:[150,215,215], cs:'c<>(){}[]', spd:0.014,ph:4.2,
-   desc:['URANUS','Ice giant blue','Tilted 97 degrees','Rolls on its side','27 known moons','Faint thin rings','Methane blue hue']},
-];
-const bodyPos=BODIES.map(b=>[...b.pos]);
-
-const ATM=[
-  null,
-  null,                                   // Mercury  — no atmosphere
-
-  {r:0.60, col:[220,190,110], str:0.90}, // Venus    planet r=0.55  (1.09x)
-  {r:0.65, col:[140,205,255], str:0.75}, // Earth    planet r=0.60  (1.08x)
-  {r:0.49, col:[205,110, 70], str:0.45}, // Mars     planet r=0.45  (1.09x)
-  {r:2.06, col:[195,165,125], str:0.80}, // Jupiter  planet r=1.90  (1.08x)
-  {r:1.62, col:[205,185,145], str:0.75}, // Saturn   planet r=1.50  (1.08x)
-  {r:1.19, col:[ 80,210,210], str:0.80}, // Uranus   planet r=1.10  (1.08x)
-];
-
-const STOPS=[null,...BODIES];
-
-// dist: camera distance from planet center at each stop.
-// Camera direction is computed from the planet-sun vector so the lit side
-// is always visible from the same angle regardless of orbital position.
-const STOP_VIEW=[
-  null,               // 0 overview
-  null,               // 1 sun
-  {dist:0.72, fov:72},  // 2 mercury  r=0.30
-  {dist:1.24, fov:72},  // 3 venus    r=0.55
-  {dist:1.34, fov:72},  // 4 earth    r=0.60
-  {dist:1.10, fov:72},  // 5 mars     r=0.45
-  {dist:4.60, fov:72},  // 6 jupiter  r=1.90
-  {dist:7.50, fov:72},  // 7 saturn   r=1.50  rings extend to 3.30
-  {dist:2.67, fov:72},  // 8 uranus   r=1.10
-];
-
-// Direction the camera sits relative to a planet: toward the sun, tilted up.
-// Returns a unit vector in world space.
-function stopCamDir(planetPos){
-  const toSun=norm(sub(bodyPos[0],planetPos));
-  return norm(add(mul(toSun,0.75),mul([0,1,0],0.55)));
-}
-
-const SS=5;
-const SMAX=8*SS;
-
-function getStopPreset(si){
-  if(si===0)return{pos:[130,230,310],tgt:[130,0,0],fov:62};
-  if(si===1)return{pos:[9,12,15],   tgt:[0,0,0], fov:50};
-  const p=bodyPos[si-1];
-  const v=STOP_VIEW[si];
-  const cp=add(p,mul(stopCamDir(p),v.dist));
-  return{pos:cp,tgt:[...p],fov:v.fov};
-}
-
-function getPreset(s){
-  const sf=s/SS;
-  const i=clamp(Math.floor(sf),0,7);
-  const f=sf-i;
-  const A=getStopPreset(i),B=getStopPreset(Math.min(i+1,8));
-  return{pos:lv(A.pos,B.pos,f),tgt:lv(A.tgt,B.tgt,f),fov:lerp(A.fov,B.fov,f)};
-}
-
-// scroll state — spring-damper
-let scrollTgt=0,scrollVel=0,scrollPos=0;
-addEventListener('wheel',e=>{scrollVel+=e.deltaY*0.035;},{passive:true});
-
-let mouseX=0,mouseY=0;
-let dragActive=false,dragLastX=0,dragLastY=0,dragMoved=false;
-let orbitYaw=0,orbitPitch=0,inPlanetStop=false;
-cvs.addEventListener('mousemove',e=>{
-  const r=cvs.getBoundingClientRect();
-  mouseX=e.clientX-r.left;mouseY=e.clientY-r.top;
-  if(dragActive&&inPlanetStop){
-    orbitYaw-=(e.clientX-dragLastX)*0.004;
-    orbitPitch=clamp(orbitPitch+(e.clientY-dragLastY)*0.003,-1.3,1.3);
-    dragLastX=e.clientX;dragLastY=e.clientY;
-    dragMoved=true;
-  }
-});
-cvs.addEventListener('mousedown',e=>{if(e.button===0){dragActive=true;dragMoved=false;dragLastX=e.clientX;dragLastY=e.clientY;}});
-cvs.addEventListener('mouseup',()=>{dragActive=false;});
-cvs.addEventListener('mouseleave',()=>{dragActive=false;});
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Camera — self-contained module. Reuse by copying this object and the
-// buildCam / getRay / projectPt functions below. Tune Camera.rates to change
-// feel without touching any other logic.
-//
-// TRANSIT mode: pos, tgt, fov all lerp toward their goals.
-// STOP mode:    pos is frozen in world space (grounded, no orbital spin);
-//               only tgt pans to track the body, and fov settles.
-// ─────────────────────────────────────────────────────────────────────────────
-const Camera={
-  pos:[130,230,310],
-  tgt:[130,0,0],
-  fov:62,
-
-  _gPos:[130,230,310], // transit goal — position
-  _gTgt:[130,0,0],     // shared goal  — look-at point
-  _gFov:62,            // shared goal  — FOV
-
-  // Exponential-decay rates (1/s). Higher = faster/snappier.
-  rates:{
-    transitPos:1.0,  // position travel speed during inter-planet transit
-    transitTgt:1.3,  // look-target travel speed during transit
-    transitFov:0.9,  // FOV travel speed during transit
-    stopPos:8.0,     // position tracking speed at a stop
-    stopTgt:20.0,    // look-target tracking speed at a stop
-    stopFov:2.0,     // FOV settle speed at a stop
-  },
-
-  // Set goals. Any null arg leaves that goal unchanged.
-  setGoal(pos,tgt,fov){
-    if(pos)this._gPos=pos;
-    if(tgt)this._gTgt=tgt;
-    if(fov!=null)this._gFov=fov;
-  },
-
-  // Call once per frame. mode: 'transit' | 'stop'
-  // Both modes lerp — no hard snaps. Stop mode uses a fast pos rate so the
-  // camera feels geostationary without any discontinuity on mode entry.
-  update(dt,mode){
-    if(mode==='stop'){
-      const lp=clamp(1-Math.exp(-this.rates.stopPos*dt),0,1);
-      const lt=clamp(1-Math.exp(-this.rates.stopTgt*dt),0,1);
-      const lf=clamp(1-Math.exp(-this.rates.stopFov*dt),0,1);
-      this.pos=lv(this.pos,this._gPos,lp);
-      this.tgt=lv(this.tgt,this._gTgt,lt);
-      this.fov=lerp(this.fov,this._gFov,lf);
-    }else{
-      const lp=clamp(1-Math.exp(-this.rates.transitPos*dt),0,1);
-      const lt=clamp(1-Math.exp(-this.rates.transitTgt*dt),0,1);
-      const lf=clamp(1-Math.exp(-this.rates.transitFov*dt),0,1);
-      this.pos=lv(this.pos,this._gPos,lp);
-      this.tgt=lv(this.tgt,this._gTgt,lt);
-      this.fov=lerp(this.fov,this._gFov,lf);
+  const bakes = {};
+  function bake(a) {
+    const url = a.dataset.frames;
+    if (!url) return null;
+    if (!bakes[url]) {
+      bakes[url] = { ready: null };
+      fetch(url).then((r) => { if (!r.ok) throw new Error(r.status); return r.json(); })
+        .then((j) => { bakes[url].ready = j; if (a === cur) { swapT = 0; kick(); } })
+        .catch((e) => console.warn("preview: could not load", url, e));
     }
-  },
-
-  build(){return buildCam(this.pos,this.tgt,this.fov);}
-};
-
-// direct-flight nav state — records departure each time destination changes
-let navToI=0,navFromScroll=0;
-let navFromPos=[130,230,310],navFromTgt=[130,0,0],navFromFov=62;
-let planetEntryTimer=0,prevInPlanetStop=false;
-
-// click: fly to the clicked body or HUD stop
-let lastCam=null;
-const HUD_NAMES=['Overview','Sol','Mercury','Venus','Earth','Mars','Jupiter','Saturn','Uranus'];
-const HUD_W=CW*14;
-cvs.addEventListener('click',e=>{
-  if(!lastCam||dragMoved)return;
-  const rect=cvs.getBoundingClientRect();
-  const mx=e.clientX-rect.left,my=e.clientY-rect.top;
-  // HUD list items
-  for(let i=0;i<HUD_NAMES.length;i++){
-    const hy=CH*(i+1);
-    if(mx>=0&&mx<HUD_W&&my>=hy&&my<hy+CH){scrollTgt=i*SS;scrollVel=0;return;}
+    return bakes[url].ready;
   }
-  // planet bodies
-  for(let bi=0;bi<BODIES.length;bi++){
-    const proj=projectPt(bodyPos[bi],lastCam);if(!proj)continue;
-    const px=(proj[0]+0.5)*CW,py=(proj[1]+0.5)*CH;
-    const d2=(mx-px)**2+(my-py)**2;
-    const viewDist=Math.max(0.1,len(sub(bodyPos[bi],lastCam.pos)));
-    const screenR=Math.max(20,BODIES[bi].r/viewDist*(GW*CW*0.5)/lastCam.tanW);
-    if(d2<screenR*screenR){
-      scrollTgt=clamp(bi===0?SS:(bi+1)*SS,0,SMAX);
-      scrollVel=0;
-      break;
+
+  let cur = links[0], swapT = 0, t = 0, last = 0, raf = 0, shown = "";
+  function draw(now) {
+    const dt = last ? Math.min(.05, (now - last) / 1000) : 0; last = now;
+    if (!REDUCED) t += dt;
+    const B = bake(cur);
+    if (!B) { pre.textContent = ""; shown = ""; return; }
+    if (pre.dataset.size !== B.cols + "x" + B.rows) {                     // size the glyphs to this bake's grid
+      pre.style.setProperty("--cols", B.cols); pre.style.setProperty("--rows", B.rows); pre.dataset.size = B.cols + "x" + B.rows;
     }
-  }
-});
-
-// --- camera math ---
-function buildCam(pos,tgt,fovDeg){
-  const fwd=norm(sub(tgt,pos));
-  const wUp=Math.abs(dot(fwd,[0,1,0]))>0.98?[0,0,-1]:[0,1,0];
-  const rgt=norm(cross(fwd,wUp));
-  const up=cross(rgt,fwd);
-  const fov=fovDeg*Math.PI/180;
-  const aspect=(GW*CW)/(GH*CH);
-  const tanH=Math.tan(fov/2);
-  const tanW=tanH*aspect;
-  return{pos,fwd,rgt,up,tanW,tanH};
-}
-function getRay(cx,cy,cam){
-  const u=(cx+0.5)/GW*2-1,v=1-(cy+0.5)/GH*2;
-  return norm(add(add(cam.fwd,mul(cam.rgt,u*cam.tanW)),mul(cam.up,v*cam.tanH)));
-}
-function projectPt(p,cam){
-  const d=sub(p,cam.pos);
-  const fz=dot(d,cam.fwd);
-  if(fz<=0.001)return null;
-  const fx=dot(d,cam.rgt),fy=dot(d,cam.up);
-  return[Math.floor((fx/(fz*cam.tanW)*0.5+0.5)*GW),Math.floor((0.5-fy/(fz*cam.tanH)*0.5)*GH)];
-}
-
-// --- intersections ---
-function raySphere(ro,rd,cen,r){
-  const oc=sub(ro,cen),b=dot(oc,rd),c=len2(oc)-r*r,disc=b*b-c;
-  if(disc<0)return -1;
-  const sq=Math.sqrt(disc);
-  let t=-b-sq;if(t<0.001)t=-b+sq;
-  return t<0.001?-1:t;
-}
-function rayDisk(ro,rd,cenY,r1,r2,cenX,cenZ){
-  if(Math.abs(rd[1])<1e-6)return -1;
-  const t=(cenY-ro[1])/rd[1];if(t<0.001)return -1;
-  const px=ro[0]+rd[0]*t-cenX,pz=ro[2]+rd[2]*t-cenZ,d2=px*px+pz*pz;
-  return(d2>=r1*r1&&d2<=r2*r2)?t:-1;
-}
-
-// --- stars ---
-const STARS=[];
-for(let i=0;i<280;i++)STARS.push([fhash(i,0,77),fhash(i,0,88),fhash(i,0,99)]);
-
-let lastT=performance.now(),globT=0;
-
-function frame(now){
-  const dt=Math.min((now-lastT)/1000,0.05);
-  lastT=now;globT+=dt;
-
-  // advance orbits
-  for(let bi=1;bi<BODIES.length;bi++){
-    const b=BODIES[bi],a=globT*b.spd+b.ph;
-    bodyPos[bi][0]=Math.cos(a)*b.orbitR;
-    bodyPos[bi][2]=Math.sin(a)*b.orbitR;
-  }
-
-  // scroll physics — spring-damper snaps scrollTgt to nearest stop
-  const sn=Math.round(scrollTgt/SS)*SS;
-  scrollVel+=(sn-scrollTgt)*4*dt;
-  scrollVel*=Math.exp(-8.0*dt); // overdamped — settles without oscillation
-  scrollTgt+=scrollVel*dt;
-  scrollTgt=clamp(scrollTgt,0,SMAX);
-  // scrollPos follows slowly so the camera travels the full interpolated
-  // path between stops — this is what makes transit feel cinematic
-  scrollPos=lerp(scrollPos,scrollTgt,clamp(dt*3.5,0,1));
-  scrollPos=clamp(scrollPos,0,SMAX);
-
-  // direct-path camera — always flies from recorded departure to current destination.
-  // Works identically to the sun zoom for any jump size: one smooth lerp A→B.
-  const sf=scrollPos/SS;
-  const nearI=Math.round(sf); // used by HUD / text overlay below
-  const destI=Math.round(scrollTgt/SS);
-  if(destI!==navToI){
-    navFromPos=[...Camera.pos];navFromTgt=[...Camera.tgt];navFromFov=Camera.fov;
-    navFromScroll=scrollPos;navToI=destI;
-    // init orbit angles from default view direction so arrival is seamless
-    if(destI>=2&&destI<=8){
-      const bd=stopCamDir(bodyPos[destI-1]);
-      orbitYaw=Math.atan2(bd[0],bd[2]);
-      orbitPitch=Math.asin(clamp(bd[1],-1,1));
+    swapT = Math.min(1, swapT + dt / .35);
+    const f = REDUCED ? 0 : Math.floor(t * B.fps) % B.frames.length;
+    let s = B.frames[f];
+    if (swapT < 1) {
+      const tick = Math.floor(now / 50);
+      s = Array.from(s, (ch, i) => ch === " " || ch === "\n" || hash(i, 7) <= swapT ? ch : GIB[Math.floor(hash(i, tick) * GIB.length)]).join("");
     }
+    if (s !== shown) { pre.textContent = s; shown = s; }
   }
-  const dest=getStopPreset(navToI);
-  const scrSpan=navToI*SS-navFromScroll;
-  const rawT=Math.abs(scrSpan)<0.01?1:clamp((scrollPos-navFromScroll)/scrSpan,0,1);
-  const easedT=rawT*rawT*(3-2*rawT);
-  inPlanetStop=navToI>=2&&navToI<=8&&rawT>0.97;
-  // During transit, keep orbit angles locked to stopCamDir so the handoff is seamless
-  if(navToI>=2&&navToI<=8&&!inPlanetStop){
-    const bd=stopCamDir(bodyPos[navToI-1]);
-    orbitYaw=Math.atan2(bd[0],bd[2]);
-    orbitPitch=Math.asin(clamp(bd[1],-1,1));
+  const visible = () => pre.offsetParent !== null && !document.hidden;
+  function loop(now) {
+    raf = 0;
+    if (!visible()) { last = 0; return; }
+    draw(now);
+    if (!REDUCED || swapT < 1 || !bake(cur)) raf = requestAnimationFrame(loop);
   }
-  if(inPlanetStop){
-    // orbit mode: position computed from spherical angles, drag rotates them
-    const planet=bodyPos[navToI-1];
-    const v=STOP_VIEW[navToI];
-    const od=[Math.sin(orbitYaw)*Math.cos(orbitPitch),Math.sin(orbitPitch),Math.cos(orbitYaw)*Math.cos(orbitPitch)];
-    const sp=add(planet,mul(od,v.dist));
-    if(!prevInPlanetStop)planetEntryTimer=0;
-    planetEntryTimer+=dt;
-    // lerp rate ramps from transit-speed up to stop-speed over ~2s — no hard snap ever
-    const entryF=Math.min(planetEntryTimer/2.0,1.0);
-    const rate=lerp(Camera.rates.transitPos,Camera.rates.stopPos,entryF*entryF);
-    const lp=clamp(1-Math.exp(-rate*dt),0,1);
-    Camera.pos=lv(Camera.pos,sp,lp);Camera._gPos=[...sp];
-    Camera.tgt=lv(Camera.tgt,planet,lp);Camera._gTgt=[...planet];
-    Camera.fov=lerp(Camera.fov,v.fov,clamp(1-Math.exp(-Camera.rates.stopFov*dt),0,1));
-    prevInPlanetStop=true;
-  }else{
-    prevInPlanetStop=false;
-    Camera.setGoal(lv(navFromPos,dest.pos,easedT),lv(navFromTgt,dest.tgt,easedT),lerp(navFromFov,dest.fov,easedT));
-    Camera.update(dt,rawT>0.97?'stop':'transit');
+  const kick = () => { if (!raf && visible()) raf = requestAnimationFrame(loop); };
+
+  function select(a) {
+    if (a === cur) return;
+    links.forEach((l) => l.classList.toggle("on", l === a));
+    cur = a; swapT = REDUCED ? 1 : 0; desc.textContent = a.dataset.desc; kick();
   }
+  links.forEach((a) => { a.addEventListener("pointerenter", () => select(a)); a.addEventListener("focus", () => select(a)); a.addEventListener("click", () => select(a)); });
+  list.addEventListener("pointerenter", () => list.classList.add("live"));
+  list.addEventListener("pointerleave", () => { if (!list.contains(document.activeElement)) list.classList.remove("live"); });
+  list.addEventListener("focusin", () => list.classList.add("live"));
+  list.addEventListener("focusout", (e) => { if (!list.contains(e.relatedTarget) && !list.matches(":hover")) list.classList.remove("live"); });
 
-  ctx.fillStyle='#000';
-  ctx.fillRect(0,0,cvs.width,cvs.height);
-  ctx.font=`${CH}px 'Courier New',monospace`;
-  ctx.textBaseline='top';
+  cur.classList.add("on"); desc.textContent = cur.dataset.desc;
+  links.forEach(bake);                                                     // start every download now so hovers are instant
+  addEventListener("resize", kick);
+  document.addEventListener("visibilitychange", kick);
+  kick();
+})();
 
-  const cam=Camera.build();lastCam=cam;
-  const camPos=Camera.pos; // local alias for rendering passes below
-  const N=GW*GH;
-  const grid=new Array(N).fill(null);
-  const occ=new Uint8Array(N);
+/* ===================================================================== 2. corner orrery
+   A small glyph-rendered teaser for solar-system.html: sun in the corner, planets on
+   quarter-circle orbits. Cells resolve out of noise on load; hover opens it up. */
+(() => {
+  const link = $("orrery"), cv = $("orreryCanvas"), c = cv.getContext("2d");
+  const S = 212, CWc = 7, CHc = 11, COLS = Math.ceil(S / CWc), ROWS = Math.ceil(S / CHc);
+  const dpr = Math.min(devicePixelRatio || 1, 2);
+  cv.width = cv.height = S * dpr; c.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const GIB = "!@#$%^&*=+[]{}|;:<>?/~";
+  const hash = (x, y, s) => { let h = (Math.imul(x, 374761393) ^ Math.imul(y, 1376312589) ^ Math.imul(s, 2654435761)) >>> 0; h = Math.imul(h ^ (h >>> 13), 1540483477) >>> 0; return ((h ^ (h >>> 15)) >>> 0) / 0xFFFFFFFF; };
+  const PLANETS = [ // orbit radius px, colour, angular speed, phase
+    [50, [180, 158, 136], .50, 0.3], [68, [230, 200, 140], .34, 1.2], [88, [80, 150, 220], .25, 0.8], [108, [210, 90, 70], .18, 0.2],
+    [136, [200, 175, 140], .11, 1.0], [164, [210, 190, 150], .08, 0.5], [188, [150, 215, 215], .05, 1.3]];
+  const LABEL = "> solar system";
+  let t0 = 0, open = 0, wantOpen = 0, raf = 0, last = 0, visible = true;
 
-  // stars
-  for(const[u,v,br] of STARS){
-    const gx=Math.floor(u*GW),gy=Math.floor(v*GH);
-    if(gx>=0&&gx<GW&&gy>=0&&gy<GH){const b=Math.floor(50+br*110);grid[gy*GW+gx]={ch:'.',r:b,g:b,b:b};}
-  }
-
-  // --- main raycast ---
-  for(let cy=0;cy<GH;cy++){
-    for(let cx=0;cx<GW;cx++){
-      const rd=getRay(cx,cy,cam),ro=camPos;
-      let minT=1e9,hitB=null,isRing=false;
-
-      for(const body of BODIES){
-        const bp=bodyPos[body.id];
-        if(body.hasRing){
-          const tR=rayDisk(ro,rd,bp[1],body.ringR1,body.ringR2,bp[0],bp[2]);
-          if(tR>0&&tR<minT){
-            const tS=raySphere(ro,rd,bp,body.r);
-            if(tS<0||tR<tS){minT=tR;hitB=body;isRing=true;}
-          }
-        }
-        const tS=raySphere(ro,rd,bp,body.r);
-        if(tS>0&&tS<minT){minT=tS;hitB=body;isRing=false;}
+  function draw(now) {
+    if (!t0) t0 = now;
+    const t = (now - t0) / 1000, fade = Math.min(1, Math.max(0, (t - .5) / 1.8));
+    open += (wantOpen - open) * 0.25;
+    c.fillStyle = "#000"; c.fillRect(0, 0, S, S);
+    c.font = `${CHc}px 'Courier New',monospace`; c.textBaseline = "top";
+    const tick = Math.floor(t * 8);
+    const spots = PLANETS.map(([r, col, w, ph]) => { const a = Math.PI + ((ph + t * w * (REDUCED ? 0 : 1)) % (Math.PI / 2)); return [S + Math.cos(a) * r, S + Math.sin(a) * r, col]; });
+    for (let gy = 0; gy < ROWS; gy++) for (let gx = 0; gx < COLS; gx++) {
+      const px = gx * CWc + CWc / 2, py = gy * CHc + CHc / 2, d = Math.hypot(S - px, S - py);
+      let ch = "", r = 0, g = 0, b = 0;
+      if (d < 36) {                                                       // the sun
+        const n = hash(gx, gy, Math.floor(t * 3)) * .5 + .5; ch = "*@#$%&8"[Math.floor(hash(gx, gy, tick >> 2) * 7)];
+        r = 255 * n; g = (150 + 90 * n) * n; b = 60 * n;
+      } else {
+        for (const [sx, sy, col] of spots) if (Math.floor(sx / CWc) === gx && Math.floor(sy / CHc) === gy) { ch = "o"; [r, g, b] = col; }
+        if (!ch) for (const [rad] of PLANETS) if (Math.abs(d - rad) < 3) { ch = "."; r = 78; g = 92; b = 150; }
+        if (!ch && hash(gx, gy, 7) > .96) { ch = "."; r = g = b = 70 + hash(gx, gy, 9) * 110; }
       }
-
-      if(!hitB)continue;
-      const idx=cy*GW+cx,hbp=bodyPos[hitB.id];
-
-      if(isRing){
-        const rp=add(ro,mul(rd,minT));
-        const toSun=norm(sub(bodyPos[0],rp));
-        const inShadow=raySphere(rp,toSun,hbp,hitB.r)>0;
-        const h=fhash(cx,cy,hitB.id+100);
-        const bright=inShadow?0.05:clamp(0.55+0.35*h,0.45,0.92);
-        const c=hitB.col;
-        let cr=Math.floor(c[0]*bright),cg=Math.floor(c[1]*bright),cb=Math.floor(c[2]*bright);
-        const bg=grid[idx];
-        if(bg){const op=0.6;cr=Math.floor(bg.r*(1-op)+cr*op);cg=Math.floor(bg.g*(1-op)+cg*op);cb=Math.floor(bg.b*(1-op)+cb*op);}
-        const rc=inShadow?'.,`\'':'.-~=oO*+';
-        grid[idx]={ch:rc[Math.floor(h*rc.length)],r:cr,g:cg,b:cb};
-        occ[idx]=2;
-      }else{
-        const hp=add(ro,mul(rd,minT)),nrm=norm(sub(hp,hbp));
-        const toSun=norm(sub(bodyPos[0],hp));
-        let br,cr,cg,cb;
-        if(hitB.sun){
-          const ft=globT*0.04;
-          const sc1=3.5,sc2=7.0,sc3=14.0;
-          const n1=sNoise(nrm[0]*sc1+ft,     nrm[1]*sc1,          nrm[2]*sc1);
-          const n2=sNoise(nrm[0]*sc2,         nrm[1]*sc2+ft*1.3,   nrm[2]*sc2);
-          const n3=sNoise(nrm[0]*sc3,         nrm[1]*sc3,          nrm[2]*sc3+ft*0.7);
-          const ht=clamp(n1*0.55+n2*0.30+n3*0.15,0,1);
-          const htBright=clamp(0.45+ht*0.55,0,1); // raise dark-spot floor
-          const facing=Math.max(0,dot(nrm,norm(sub(camPos,hbp))));
-          const limb=0.88+0.12*facing; // less limb darkening, brighter overall
-          br=clamp(htBright*limb,0,1);
-          cr=Math.floor(lerp(235,255,ht)*limb);
-          cg=Math.floor(lerp(150,240,ht)*limb);
-          cb=Math.floor(lerp(40,120,ht)*limb);
-        }else{
-          const diffuse=clamp(0.2+0.8*dot(nrm,toSun),0,1);
-          if(hitB.id>=5&&hitB.id<=7){
-            const ry=globT*0.006+hitB.id*1.1;
-            const GSRCS=[
-              [Math.cos(ry),     0,Math.sin(ry)    ],
-              [Math.cos(ry+1.57),0,Math.sin(ry+1.57)],
-              [Math.cos(ry+3.14),0,Math.sin(ry+3.14)],
-              [Math.cos(ry+4.71),0,Math.sin(ry+4.71)],
-            ];
-            const lat=Math.asin(clamp(nrm[1],-1,1));
-            let wave=Math.sin(lat*13-globT*0.06)*0.55;
-            for(let si=0;si<GSRCS.length;si++){
-              const s=GSRCS[si];
-              const cosA=clamp(nrm[0]*s[0]+nrm[1]*s[1]+nrm[2]*s[2],-1,1);
-              wave+=Math.sin(Math.acos(cosA)*8-globT*(0.08+si*0.015)+si*0.79)*0.11;
-            }
-            wave=clamp(wave,-1,1);
-            br=clamp(diffuse*(0.82+0.22*wave),0,1);
-          }else if(hitB.id===3){
-            br=diffuse;
-            const land=sNoise(nrm[0]*3.0,nrm[1]*3.0,nrm[2]*3.0)*0.50
-                      +sNoise(nrm[0]*6.5,nrm[1]*6.5,nrm[2]*6.5)*0.35
-                      +sNoise(nrm[0]*13, nrm[1]*13, nrm[2]*13) *0.15;
-            if(land>0.54){
-              const alt=clamp((land-0.54)/0.28,0,1);
-              cr=Math.floor(lerp(55,110,alt)*br);
-              cg=Math.floor(lerp(130,115,alt)*br);
-              cb=Math.floor(lerp(40, 80,alt)*br);
-            }else{
-              const depth=clamp((0.54-land)/0.40,0,1);
-              cr=Math.floor(lerp(70,15,depth)*br);
-              cg=Math.floor(lerp(140,65,depth)*br);
-              cb=Math.floor(lerp(220,170,depth)*br);
-            }
-          }else{
-            br=diffuse;
-          }
-          if(hitB.id!==3){const c=hitB.col;cr=Math.floor(c[0]*br);cg=Math.floor(c[1]*br);cb=Math.floor(c[2]*br);}
-        // Great Red Spot — oval storm at ~23°S, co-rotates with bands
-        if(hitB.id===5){
-          const grsA=globT*0.006+6.7; // phase offset places it in a visible position
-          const grsLat=-0.40;         // sin(23.6°S)
-          const cosLat=Math.sqrt(1-grsLat*grsLat);
-          const gcx=Math.sin(grsA)*cosLat,gcz=Math.cos(grsA)*cosLat;
-          const neq=Math.sqrt(nrm[0]*nrm[0]+nrm[2]*nrm[2]);
-          const dLon=Math.acos(clamp((nrm[0]*gcx+nrm[2]*gcz)/Math.max(0.001,neq*cosLat),-1,1));
-          const dLat=nrm[1]-grsLat;
-          const gd=(dLon/0.22)**2+(dLat/0.10)**2; // ellipse: 2:1 lon:lat ratio
-          if(gd<1.0){
-            const t=clamp(1-gd,0,1)*0.80;
-            cr=Math.floor(lerp(cr,Math.floor(210*br),t));
-            cg=Math.floor(lerp(cg,Math.floor(72*br),t));
-            cb=Math.floor(lerp(cb,Math.floor(38*br),t));
-          }
-        }
-        }
-        const ri=Math.floor(br*(RAMP.length-1)),base=RAMP[ri];
-        const h=fhash(cx,cy,hitB.id),cs=hitB.cs;
-        let ch=(br>0.07&&h<0.38)?cs[Math.floor(h/0.38*cs.length)]:base;
-        if(!hitB.sun&&ch===' ')ch='.';
-        grid[idx]={ch,r:cr,g:cg,b:cb};
-        occ[idx]=1;
+      if (!ch) continue;
+      const h = hash(gx, gy, 3);
+      if (fade < 1) { if (h > fade * 1.25) continue; if (h > fade * 1.25 - .18) ch = GIB[Math.floor(hash(gx, gy, tick) * GIB.length)]; }   // resolve out of noise
+      c.fillStyle = `rgb(${r | 0},${g | 0},${b | 0})`; c.fillText(ch, gx * CWc, gy * CHc);
+    }
+    if (open > .05) {                                                     // label, decoded as it opens
+      const x0 = S - (LABEL.length + 1) * CWc - 40, y0 = S - CHc * 5;
+      c.fillStyle = "#000"; c.fillRect(x0 - 3, y0 - 2, LABEL.length * CWc + 6, CHc + 4);
+      for (let i = 0; i < LABEL.length; i++) {
+        const ok = hash(i, 1, 5) < Math.pow(open, .5);
+        c.fillStyle = `rgba(200,215,255,${open})`;
+        c.fillText(ok ? LABEL[i] : GIB[Math.floor(hash(i, tick, 2) * GIB.length)], x0 + i * CWc, y0);
       }
     }
   }
-
-  // --- atmosphere shell pass ---
-  const atmCS='oO0()@#+*';
-  for(let cy=0;cy<GH;cy++){
-    for(let cx=0;cx<GW;cx++){
-      const idx=cy*GW+cx;
-      if(occ[idx])continue;
-      const rd=getRay(cx,cy,cam),ro=camPos;
-      for(let bi=1;bi<BODIES.length;bi++){
-        const atm=ATM[bi];if(!atm)continue;
-        const bp=bodyPos[bi];
-        if(len2(sub(camPos,bp))<atm.r*atm.r)continue;
-        const tA=raySphere(ro,rd,bp,atm.r);
-        if(tA<0)continue;
-        const hp=add(ro,mul(rd,tA));
-        const nrm=norm(sub(hp,bp));
-        const toSun=norm(sub(bodyPos[0],hp));
-        const br=clamp(0.25+0.75*dot(nrm,toSun),0,1);
-        const c=atm.col,h=fhash(cx,cy,bi*311+29);
-        grid[idx]={ch:atmCS[Math.floor(h*atmCS.length)],r:Math.floor(c[0]*br),g:Math.floor(c[1]*br),b:Math.floor(c[2]*br)};
-        occ[idx]=3;
-        break;
-      }
-    }
+  function loop(now) {
+    raf = 0;
+    if (now - last > 80) { last = now; draw(now); }                        // ~12 fps is plenty for glyphs
+    if (visible && !(REDUCED && (now - t0) > 4000 && Math.abs(wantOpen - open) < .01)) raf = requestAnimationFrame(loop);
   }
-
-  // --- orbit ring post-pass ---
-  for(const body of BODIES){
-    if(!body.orbitR)continue;
-    const nS=Math.max(200,Math.ceil(body.orbitR*14));
-    for(let i=0;i<nS;i++){
-      const a=i/nS*Math.PI*2,p=[Math.cos(a)*body.orbitR,0,Math.sin(a)*body.orbitR];
-      const proj=projectPt(p,cam);if(!proj)continue;
-      const[gx,gy]=proj;
-      if(gx<0||gx>=GW||gy<0||gy>=GH)continue;
-      const idx=gy*GW+gx;
-      if(!occ[idx])grid[idx]={ch:'.',r:38,g:38,b:58};
-    }
-  }
-
-  // --- text overlay ---
-  const nearStop=Math.round(scrollPos/SS);
-  const prox=clamp(1-Math.abs(scrollPos/SS-nearStop)*2.5,0,1);
-  if(nearStop>=1&&nearStop<=8&&prox>0.02){
-    const body=STOPS[nearStop],desc=body.desc;
-    const maxLen=desc.reduce((m,l)=>Math.max(m,l.length),0);
-    const tw=maxLen+4,th=desc.length+2;
-    const tx=GW-tw-2,ty=Math.floor((GH-th)/2);
-    const tik=Math.floor(globT*7);
-    const GIB='!@#$%^&*=+[]{}|;:<>?/~`ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrst';
-    for(let by=ty;by<ty+th;by++){
-      for(let bx=tx;bx<tx+tw;bx++){
-        if(bx<0||bx>=GW||by<0||by>=GH)continue;
-        const isTop=by===ty,isBot=by===ty+th-1,isLeft=bx===tx,isRight=bx===tx+tw-1;
-        let ch=' ';
-        if(isTop&&isLeft)ch='┌';else if(isTop&&isRight)ch='┐';
-        else if(isBot&&isLeft)ch='└';else if(isBot&&isRight)ch='┘';
-        else if(isTop||isBot)ch='─';else if(isLeft||isRight)ch='│';
-        else{
-          const li=by-ty-1,ci=bx-tx-2,line=desc[li]||'';
-          const tc=(ci>=0&&ci<line.length)?line[ci]:' ';
-          if(tc!==' '){
-            const n=fhash(bx,by,nearStop*13+7);
-            ch=n<Math.pow(prox,0.4)?tc:GIB[hash32(bx,by,tik)%GIB.length];
-          }
-        }
-        if(ch!==' '){
-          const c=body.col,a=prox;
-          grid[by*GW+bx]={ch,r:Math.floor(c[0]*a),g:Math.floor(c[1]*a*0.85),b:Math.floor(c[2]*a*0.85)};
-        }
-      }
-    }
-  }
-
-  // --- render grid ---
-  for(let cy=0;cy<GH;cy++){
-    for(let cx=0;cx<GW;cx++){
-      const cell=grid[cy*GW+cx];
-      if(cell&&cell.ch!==' '){ctx.fillStyle=`rgb(${cell.r},${cell.g},${cell.b})`;ctx.fillText(cell.ch,cx*CW,cy*CH);}
-    }
-  }
-
-  // --- atmosphere tint overlay ---
-  for(let bi=1;bi<BODIES.length;bi++){
-    const atm=ATM[bi];if(!atm)continue;
-    const bp=bodyPos[bi];
-    const dx=camPos[0]-bp[0],dy=camPos[1]-bp[1],dz=camPos[2]-bp[2];
-    const dist2=dx*dx+dy*dy+dz*dz;
-    if(dist2<atm.r*atm.r){
-      const depth=1-Math.sqrt(dist2)/atm.r;
-      const a=clamp(atm.str*0.48*(0.25+0.75*depth),0,0.75);
-      const c=atm.col;
-      ctx.fillStyle=`rgba(${c[0]},${c[1]},${c[2]},${a})`;
-      ctx.fillRect(0,0,cvs.width,cvs.height);
-      break;
-    }
-  }
-
-  // --- HUD ---
-  ctx.font=`${CH}px 'Courier New',monospace`;
-  let hudCursor=false;
-  for(let i=0;i<HUD_NAMES.length;i++){
-    const hy=CH*(i+1);
-    const hovered=mouseX>=0&&mouseX<HUD_W&&mouseY>=hy&&mouseY<hy+CH;
-    if(hovered)hudCursor=true;
-    const d=Math.abs(scrollPos/SS-i),a=clamp(1-d*1.4,0.12,1);
-    const br=hovered?1:a;
-    ctx.fillStyle=hovered?`rgb(255,255,255)`:`rgb(${Math.floor(80*br)},${Math.floor(100*br)},${Math.floor(160*br)})`;
-    ctx.fillText((i===nearStop&&prox>0.7?'>':' ')+' '+HUD_NAMES[i],CW,hy);
-  }
-  cvs.style.cursor=hudCursor?'pointer':inPlanetStop?(dragActive?'grabbing':'grab'):'default';
-  if(globT<4){
-    const a=clamp(1-(globT-2),0,1);
-    if(a>0){ctx.fillStyle=`rgba(80,90,130,${a*0.7})`;ctx.fillText('scroll to navigate',CW,GH*CH-CH*2);}
-  }
-
-  // --- title card (overview position only) ---
-  const titleA=clamp(1-scrollPos/(SS*0.7),0,1);
-  if(titleA>0){
-    const pad=20;
-    ctx.textAlign='right';
-    ctx.font=`200 52px 'Fira Sans',sans-serif`;
-    ctx.fillStyle=`rgba(255,255,255,${titleA})`;
-    ctx.fillText('Micah Sellers',cvs.width-pad,pad+52);
-    ctx.font=`300 22px 'Fira Sans',sans-serif`;
-    ctx.fillStyle=`rgba(255,255,255,${titleA})`;
-    ctx.fillText('This is a placeholder until I finish my portfolio',cvs.width-pad,pad+52+62);
-    ctx.fillText('Scroll to explore the Solar System!',cvs.width-pad,pad+52+62+40);
-    ctx.textAlign='left';
-  }
-
-  requestAnimationFrame(frame);
-}
-requestAnimationFrame(frame);
-</script>
-<script>
-  // Send a request to your live Deno Deploy app
-  const denoAppUrl = "https://deno-trk.deno.dev"; 
-  const currentPage = window.location.pathname;
-  
-  fetch(`${denoAppUrl}/track?page=${encodeURIComponent(currentPage)}`, {
-    mode: 'no-cors',
-    keepalive: true // Ensures the request completes if the user navigates away quickly
-  });
+  const kick = () => { if (!raf) raf = requestAnimationFrame(loop); };
+  const setOpen = (v) => { wantOpen = v; kick(); };
+  link.addEventListener("pointerenter", () => setOpen(1)); link.addEventListener("pointerleave", () => setOpen(0));
+  link.addEventListener("focus", () => setOpen(1)); link.addEventListener("blur", () => setOpen(0));
+  document.addEventListener("visibilitychange", () => { visible = !document.hidden; if (visible) kick(); });
+  kick();
+})();
 </script>
 </body>
 </html>
