@@ -129,3 +129,42 @@
   document.fonts?.ready.then(remeasure);
   document.addEventListener("visibilitychange", kick);
 })();
+
+/* The empty margin left of the text is a way back to the index: hovering it grows a faint
+   ASCII arrow one character at a time at the pointer's line, and a click goes back.
+   Mouse only; the footer's "back" link covers touch and keyboard. */
+(() => {
+  if (!matchMedia("(hover: hover) and (pointer: fine)").matches) return;
+  const main = document.querySelector("main");
+  const STEP = 45;                                       // ms per character
+  const MAX = 8;                                         // longest arrow, in characters
+  const a = document.createElement("a"), tip = document.createElement("span");
+  a.className = "gutter"; a.href = "../"; a.tabIndex = -1; a.setAttribute("aria-hidden", "true");
+  a.appendChild(tip); document.body.appendChild(a);
+
+  let len = 0, want = 0, timer = 0, room = 0;
+  const step = () => {
+    len += Math.sign(want - len);
+    tip.textContent = len ? "<" + "-".repeat(len - 1) : "";
+    timer = len === want ? 0 : setTimeout(step, STEP);
+  };
+  const aim = (n) => { want = n; if (!timer && len !== want) timer = setTimeout(step, len < want ? 0 : STEP); };
+
+  function size() {                                      // the margin runs from the screen edge to the text
+    const edge = main.getBoundingClientRect().left + parseFloat(getComputedStyle(main).paddingLeft);
+    const ch = parseFloat(getComputedStyle(document.body).fontSize) * .6;   // IBM Plex Mono advance
+    a.style.width = edge + "px";
+    room = Math.min(MAX, Math.floor(edge / ch) - 3);     // leave a little space at both ends
+    a.hidden = room < 2;
+    if (want) aim(Math.max(0, room));
+  }
+  a.addEventListener("pointermove", (e) => {             // sit on the pointer's line, snapped to the text's line grid
+    const lh = parseFloat(getComputedStyle(document.body).lineHeight);
+    tip.style.top = Math.floor(e.clientY / lh) * lh + "px";
+    aim(room);
+  });
+  a.addEventListener("pointerleave", () => aim(0));
+  addEventListener("resize", size);
+  document.fonts?.ready.then(size);
+  size();
+})();

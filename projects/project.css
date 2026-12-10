@@ -38,3 +38,7 @@ footer{margin-top:auto;display:flex;flex-wrap:wrap;gap:0 3ch}
 footer a{color:var(--dim);transition:color .15s}
 footer a:hover{color:var(--ink)}
 
+/* the left margin doubles as a back link; project.js sizes it and draws the arrow */
+.gutter{position:fixed;left:0;top:0;bottom:0;z-index:2;cursor:pointer}
+.gutter span{position:absolute;right:1.5ch;color:var(--faint);white-space:pre;pointer-events:none}
+
