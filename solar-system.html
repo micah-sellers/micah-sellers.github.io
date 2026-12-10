@@ -496,31 +496,48 @@ function updateFly(dt){
 }
 
 // --- input ---
+// Mouse and touch share pointer events. With a mouse, dragging orbits the planet you are at.
+// A touch gesture picks its job once it has moved 10px: mostly sideways orbits the planet,
+// mostly up or down is a swipe to the next or previous stop when the finger lifts.
+const TOUCH=matchMedia('(pointer:coarse)').matches;   // touch-first device: no free flight, which needs a keyboard
 let mouseX=-1,mouseY=-1;
-let dragActive=false,dragLastX=0,dragLastY=0,dragMoved=false;
-cvs.addEventListener('mousemove',e=>{
-  const r=cvs.getBoundingClientRect();
-  mouseX=e.clientX-r.left;mouseY=e.clientY-r.top;
+let dragActive=false,dragLastX=0,dragLastY=0,dragMoved=false,gesture=null,downX=0,downY=0;
+function orbitBy(dx,dy){
+  orbitYawRel-=dx*0.004;
+  orbitPitchRel+=dy*0.003;
+  // keep the stored offset inside what the pitch clamp allows
+  const bd=navToI===1?SUN_DIR:stopCamDir(bodyPos[navToI-1],STOP_VIEW[navToI].up),p0=Math.asin(clamp(bd[1],-1,1));
+  orbitPitchRel=clamp(p0+orbitPitchRel,-1.3,1.3)-p0;
+}
+cvs.addEventListener('pointerdown',e=>{
+  if(e.button!==0)return;
+  dragActive=true;dragMoved=false;dragLastX=downX=e.clientX;dragLastY=downY=e.clientY;
+  gesture=e.pointerType==='mouse'?'orbit':null;
+  cvs.setPointerCapture(e.pointerId);
+});
+cvs.addEventListener('pointermove',e=>{
+  if(e.pointerType==='mouse'){const r=cvs.getBoundingClientRect();mouseX=e.clientX-r.left;mouseY=e.clientY-r.top;}
+  const dx=e.clientX-dragLastX,dy=e.clientY-dragLastY;
   if(mode==='fly'){
     if(document.pointerLockElement===cvs)flyLook(e.movementX,e.movementY);
-    else if(dragActive){flyLook(e.clientX-dragLastX,e.clientY-dragLastY);dragLastX=e.clientX;dragLastY=e.clientY;dragMoved=true;}
+    else if(dragActive){flyLook(dx,dy);dragLastX=e.clientX;dragLastY=e.clientY;dragMoved=true;}
     return;
   }
-  if(dragActive&&inPlanetStop){
-    const dx=e.clientX-dragLastX,dy=e.clientY-dragLastY;
-    if(Math.abs(dx)+Math.abs(dy)>0){
-      orbitYawRel-=dx*0.004;
-      orbitPitchRel+=dy*0.003;
-      // keep the stored offset inside what the pitch clamp allows
-      const bd=navToI===1?SUN_DIR:stopCamDir(bodyPos[navToI-1],STOP_VIEW[navToI].up),p0=Math.asin(clamp(bd[1],-1,1));
-      orbitPitchRel=clamp(p0+orbitPitchRel,-1.3,1.3)-p0;
-      dragLastX=e.clientX;dragLastY=e.clientY;dragMoved=true;
-    }
+  if(!dragActive)return;
+  if(!gesture){
+    const ax=Math.abs(e.clientX-downX),ay=Math.abs(e.clientY-downY);
+    if(ax+ay<10)return;
+    gesture=ax>ay?'orbit':'swipe';dragMoved=true;
   }
+  if(gesture==='orbit'&&inPlanetStop&&(dx||dy)){orbitBy(dx,dy);dragMoved=true;}
+  dragLastX=e.clientX;dragLastY=e.clientY;
 });
-cvs.addEventListener('mousedown',e=>{if(e.button===0){dragActive=true;dragMoved=false;dragLastX=e.clientX;dragLastY=e.clientY;}});
-addEventListener('mouseup',()=>{dragActive=false;});
-cvs.addEventListener('mouseleave',()=>{mouseX=-1;mouseY=-1;});
+cvs.addEventListener('pointerup',e=>{
+  if(gesture==='swipe'&&mode==='tour'){const dy=downY-e.clientY;if(Math.abs(dy)>40)goTo(navToI+Math.sign(dy));}
+  dragActive=false;gesture=null;
+});
+cvs.addEventListener('pointercancel',()=>{dragActive=false;gesture=null;});
+cvs.addEventListener('pointerleave',e=>{if(e.pointerType==='mouse'){mouseX=-1;mouseY=-1;}});
 
 // wheel: one deliberate scroll = one stop. Trackpad inertia (a decaying tail of
 // events) is swallowed; a fresh flick is louder than the tail and gets through.
@@ -536,14 +553,6 @@ addEventListener('wheel',e=>{
   wheelT=now;wheelAcc+=d;
   if(Math.abs(wheelAcc)>=40){goTo(navToI+Math.sign(wheelAcc));wheelAcc=0;wheelLast=ad;wheelLock=now+420;}
 },{passive:false});
-
-let touchY=null,touchX=0;
-cvs.addEventListener('touchstart',e=>{if(e.touches.length===1){touchY=e.touches[0].clientY;touchX=e.touches[0].clientX;}},{passive:true});
-cvs.addEventListener('touchend',e=>{
-  if(touchY==null||mode==='fly')return;
-  const t=e.changedTouches[0],dy=touchY-t.clientY,dx=touchX-t.clientX;touchY=null;
-  if(Math.abs(dy)>40&&Math.abs(dy)>Math.abs(dx))goTo(navToI+Math.sign(dy));
-},{passive:true});
 
 addEventListener('keydown',e=>{
   if(e.ctrlKey||e.metaKey||e.altKey)return;
@@ -568,7 +577,7 @@ addEventListener('blur',()=>{for(const k in keys)keys[k]=false;dragActive=false;
 // order, flat discs with loosely relative sizes. The current stop is lit and
 // named; everything is clickable.
 // ─────────────────────────────────────────────────────────────────────────────
-const LG_X=CW+12,LG_Y0=22,LG_STEP=19;
+const LG_X=CW+12,LG_Y0=22,LG_STEP=TOUCH?26:19;            // rows are taller under a finger
 const LG_R=[7,2.4,3.4,3.7,2.9,6.4,5.2,4.4,4.3];       // sun, mercury .. neptune
 const lgY=si=>LG_Y0+si*LG_STEP+(si>0?6:0)+(si>1?4:0); // si: 0 overview, 1 sun, 2.. planets
 const LG_BOTTOM=lgY(LAST)+LG_STEP*0.5;
@@ -590,7 +599,7 @@ function hudHit(mx,my){
   if(mx<0||my<0)return null;
   if(mx>=W-BACK_PAD-BACK_W&&mx<=W-BACK_PAD&&my>=H-BACK_PAD-BACK_H&&my<=H-BACK_PAD)return'back';
   if(mx>=HUD_W)return null;
-  if(my>=FLY_Y&&my<FLY_Y+CH)return'fly';
+  if(!TOUCH&&my>=FLY_Y&&my<FLY_Y+CH)return'fly';
   if(mx>LG_X+60)return null;
   for(let si=0;si<=LAST;si++)if(Math.abs(my-lgY(si))<=LG_STEP/2)return si;
   return null;
@@ -628,7 +637,7 @@ function drawHud(currentI,hot){
   }
   ctx.font=`13px 'Courier New',monospace`;
   ctx.fillStyle=hot==='fly'?'rgb(255,255,255)':dim(mode==='fly'?1:0.5);
-  ctx.fillText(mode==='fly'?'[f] land':'[f] fly',LG_X-7,FLY_Y);
+  if(!TOUCH)ctx.fillText(mode==='fly'?'[f] land':'[f] fly',LG_X-7,FLY_Y);
   ctx.font=`${CH}px 'Courier New',monospace`;
   // back to the portfolio: a real button, always on
   const bx=W-BACK_PAD-BACK_W,by=H-BACK_PAD-BACK_H,on=hot==='back';
@@ -673,8 +682,9 @@ function buildCam(pos,tgt,fovDeg){
   const rgt=norm(cross(fwd,wUp));
   const up=cross(rgt,fwd);
   const fov=fovDeg*Math.PI/180;
+  // fov spans the narrower side, so on a portrait phone a planet fits the width instead of overflowing it
   const aspect=(GW*CW)/(GH*CH);
-  const tanH=Math.tan(fov/2);
+  const tanH=Math.tan(fov/2)/Math.min(1,aspect);
   const tanW=tanH*aspect;
   return{pos,fwd,rgt,up,tanW,tanH};
 }
@@ -1733,6 +1743,7 @@ function frame(now){
   cvs.style.cursor=hot!=null?'pointer':mode==='fly'?'crosshair':inPlanetStop?(dragActive?'grabbing':'grab'):'default';
 
   ctx.font=`${CH}px 'Courier New',monospace`;
+  const narrow=W<520;                                  // phone portrait: the title card moves down, clear of the legend
   if(mode==='fly'){
     hintT+=dt;
     const a=hintT<8?0.8:0.4;
@@ -1743,7 +1754,7 @@ function frame(now){
     hintT=0;
     if(globT<6){
       const a=clamp(1-(globT-4),0,1);
-      if(a>0){ctx.fillStyle=`rgba(80,90,130,${a*0.7})`;ctx.fillText('scroll to navigate   f to fly',CW,H-CH*2);}
+      if(a>0&&!(narrow&&titleA>0.1)){ctx.fillStyle=`rgba(80,90,130,${a*0.7})`;ctx.fillText(TOUCH?'swipe up or down to travel':'scroll to navigate   f to fly',CW,H-CH*2);}
     }
   }
 
@@ -1751,7 +1762,7 @@ function frame(now){
   const wantTitle=mode==='tour'&&navToI===0&&navT>0.55?1:0;
   titleA=lerp(titleA,wantTitle,clamp(1-Math.exp(-(wantTitle?3:7)*dt),0,1));
   if(titleA>0.01){
-    const small=W<700,R=W-(small?16:30),top=small?20:30,A=titleA;
+    const small=W<700,R=W-(small?16:30),top=narrow?H-BACK_PAD-BACK_H-190:small?20:30,A=titleA;
     // headline
     ctx.textAlign='right';
     ctx.font=`200 ${small?26:42}px 'Fira Sans',sans-serif`;
@@ -1762,7 +1773,8 @@ function frame(now){
     g.addColorStop(0,'rgba(255,255,255,0)');g.addColorStop(1,`rgba(255,255,255,${0.55*A})`);
     ctx.fillStyle=g;ctx.fillRect(R-rw,ry,rw,1);
     // controls: keycap, then what it does
-    const rows=[['SCROLL','travel sequentially through the planets'],['DRAG','orbit current planet'],['CLICK','hop to other planets'],['F','free fly']];
+    const rows=TOUCH?[['SWIPE','travel through the planets'],['DRAG','orbit current planet'],['TAP','hop to other planets']]
+                    :[['SCROLL','travel sequentially through the planets'],['DRAG','orbit current planet'],['CLICK','hop to other planets'],['F','free fly']];
     const fs=small?14:17,rh=small?26:32,kh=small?18:21;
     ctx.font=`300 ${fs}px 'Fira Sans',sans-serif`;
     const aw=Math.max(...rows.map(r=>ctx.measureText(r[1]).width));
