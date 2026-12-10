@@ -356,6 +356,13 @@ const Camera={
   build(){return buildCam(this.pos,this.tgt,this.fov);}
 };
 
+// SNAP_NAV: each scroll step cuts to the next stop (a quick fade out, then the stop eases in from a
+// little farther back) instead of flying there. Set to false, or open the page with ?nav=glide, to
+// get the original flights back.
+const SNAP_NAV=new URLSearchParams(location.search).get('nav')!=='glide';
+const SNAP={dur:0.7,out:0.35,pull:0.35};  // seconds; share of it spent fading out; how far back the stop starts
+let snapFade=0;                  // 0..1 black over the scene during a cut
+
 let mode='tour';                 // 'tour' | 'fly'
 let navToI=0,navFromI=0,navT=1,navDur=1,navMid=false,navPolar=false,navPolarD=0;
 let navFrom={pos:[...Camera.pos],tgt:[...Camera.tgt],fov:Camera.fov};
@@ -384,6 +391,16 @@ function goTo(si){
   const wasFly=mode==='fly';
   // a far look-point keeps the departure view direction steady when leaving free flight
   const tgt=wasFly?add(Camera.pos,mul(norm(sub(Camera.tgt,Camera.pos)),1e4)):[...Camera.tgt];
+  if(SNAP_NAV){
+    // a new step during a cut picks up from however dark the screen already is, so it never flickers
+    const midCut=navT<1&&mode==='tour';
+    navFrom={pos:[...Camera.pos],tgt,fov:Camera.fov};
+    navFromI=wasFly?-1:navToI;navToI=si;navMid=false;navPolar=false;
+    navT=midCut?snapFade*SNAP.out:0;navDur=SNAP.dur;
+    orbitYawRel=0;orbitPitchRel=0;
+    if(wasFly){mode='tour';if(document.pointerLockElement===cvs)document.exitPointerLock();}
+    return;
+  }
   navFrom={pos:[...Camera.pos],tgt,fov:Camera.fov};
   navMid=navT<1&&!wasFly;
   navFromI=wasFly?-1:navToI;navToI=si;navT=0;
@@ -403,8 +420,16 @@ function goTo(si){
 function updateTour(dt){
   if(navT<1)navT=Math.min(1,navT+dt/navDur);
   const B=stopPose(navToI);
+  snapFade=0;
   if(navT>=1){Camera.pos=B.pos;Camera.tgt=B.tgt;Camera.fov=B.fov;inPlanetStop=navToI>=1;return;}
   inPlanetStop=false;
+  if(SNAP_NAV){                                        // fade out where we are, then ease in to the stop
+    if(navT<SNAP.out){snapFade=navT/SNAP.out;Camera.pos=navFrom.pos;Camera.tgt=navFrom.tgt;Camera.fov=navFrom.fov;return;}
+    const e=easeOut((navT-SNAP.out)/(1-SNAP.out));
+    snapFade=1-e;
+    Camera.pos=add(B.tgt,mul(sub(B.pos,B.tgt),1+SNAP.pull*(1-e)));Camera.tgt=B.tgt;Camera.fov=B.fov;
+    return;
+  }
   const A=navFrom,R=Camera.rates;
   const e=navMid?easeOut(navT):smoother(navT);
   let pos;
@@ -597,7 +622,7 @@ function drawHud(currentI,hot){
       ctx.textBaseline='top';
     }
   }
-  if(mode==='fly'||navT<1){                                                              // where the camera is
+  if(mode==='fly'||(navT<1&&!SNAP_NAV)){                                                 // where the camera is (a cut has no in-between to show)
     const y=mode==='tour'&&navToI===0?lerp(lgCamY(),lgY(0),smoother(navT)):mode==='tour'&&navFromI===0?lerp(lgY(0),lgCamY(),smoother(navT)):lgCamY();
     ctx.fillStyle='rgb(255,255,255)';ctx.beginPath();ctx.moveTo(LG_X-13,y-3);ctx.lineTo(LG_X-8,y);ctx.lineTo(LG_X-13,y+3);ctx.fill();
   }
@@ -1695,6 +1720,8 @@ function frame(now){
       break;
     }
   }
+
+  if(snapFade>0){ctx.fillStyle=`rgba(0,0,0,${snapFade})`;ctx.fillRect(0,0,W,H);}   // the cut; the HUD stays on top of it
 
   // --- HUD ---
   const locked=document.pointerLockElement===cvs;
