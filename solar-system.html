@@ -749,7 +749,7 @@ function drawHud(currentI,hot){
     if(cur||hov){
       ctx.font=`13px 'Courier New',monospace`;ctx.textBaseline='middle';
       ctx.fillStyle=hov?'rgb(255,255,255)':fill;
-      ctx.fillText(si===0?'Overview':STOPS[si].name,LG_X+16,y+0.5);
+      ctx.fillText(si===0?'overview':STOPS[si].name,LG_X+16,y+0.5);
       ctx.textBaseline='top';
     }
   }
