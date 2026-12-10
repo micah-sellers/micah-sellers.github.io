@@ -130,40 +130,38 @@
   document.addEventListener("visibilitychange", kick);
 })();
 
-/* The empty margin left of the text is a way back to the index: hovering it grows a faint
-   ASCII arrow one character at a time at the pointer's line, and a click goes back.
-   Mouse only; the footer's "back" link covers touch and keyboard. */
+/* The empty margin left of the text is a way back to the index. A large, faint ASCII arrow
+   sits in it, set off from the text and centred on the screen; hovering the margin grows it
+   one character at a time and darkens it a step, and a click anywhere in the margin goes back. */
 (() => {
-  if (!matchMedia("(hover: hover) and (pointer: fine)").matches) return;
   const main = document.querySelector("main");
   const STEP = 45;                                       // ms per character
-  const MAX = 8;                                         // longest arrow, in characters
+  const REST = 3, MAX = 7;                               // arrow length at rest and on hover, in characters
   const a = document.createElement("a"), tip = document.createElement("span");
   a.className = "gutter"; a.href = "../"; a.tabIndex = -1; a.setAttribute("aria-hidden", "true");
   a.appendChild(tip); document.body.appendChild(a);
 
-  let len = 0, want = 0, timer = 0, room = 0;
+  let len = 0, want = 0, timer = 0, room = 0, over = false;
+  const draw = () => { tip.textContent = "<" + "-".repeat(len - 1); };
   const step = () => {
-    len += Math.sign(want - len);
-    tip.textContent = len ? "<" + "-".repeat(len - 1) : "";
+    len += Math.sign(want - len); draw();
     timer = len === want ? 0 : setTimeout(step, STEP);
   };
-  const aim = (n) => { want = n; if (!timer && len !== want) timer = setTimeout(step, len < want ? 0 : STEP); };
+  const aim = () => {
+    want = Math.min(room, over ? MAX : REST);
+    if (!timer && len !== want) timer = setTimeout(step, len < want ? 0 : STEP);
+  };
 
   function size() {                                      // the margin runs from the screen edge to the text
     const edge = main.getBoundingClientRect().left + parseFloat(getComputedStyle(main).paddingLeft);
-    const ch = parseFloat(getComputedStyle(document.body).fontSize) * .6;   // IBM Plex Mono advance
+    const cs = getComputedStyle(tip), ch = parseFloat(cs.fontSize) * .6;   // IBM Plex Mono advance
     a.style.width = edge + "px";
-    room = Math.min(MAX, Math.floor(edge / ch) - 3);     // leave a little space at both ends
-    a.hidden = room < 2;
-    if (want) aim(Math.max(0, room));
+    room = Math.floor((edge - parseFloat(cs.right)) / ch) - 1;   // keep a character clear of the screen edge
+    a.hidden = room < REST;
+    if (!len) { len = want = Math.min(room, REST); draw(); } else aim();
   }
-  a.addEventListener("pointermove", (e) => {             // sit on the pointer's line, snapped to the text's line grid
-    const lh = parseFloat(getComputedStyle(document.body).lineHeight);
-    tip.style.top = Math.floor(e.clientY / lh) * lh + "px";
-    aim(room);
-  });
-  a.addEventListener("pointerleave", () => aim(0));
+  a.addEventListener("pointerenter", () => { over = true; aim(); });
+  a.addEventListener("pointerleave", () => { over = false; aim(); });
   addEventListener("resize", size);
   document.fonts?.ready.then(size);
   size();

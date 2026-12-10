@@ -40,5 +40,7 @@ footer a:hover{color:var(--ink)}
 
 /* the left margin doubles as a back link; project.js sizes it and draws the arrow */
 .gutter{position:fixed;left:0;top:0;bottom:0;z-index:2;cursor:pointer}
-.gutter span{position:absolute;right:1.5ch;color:var(--faint);white-space:pre;pointer-events:none}
-
+.gutter span{position:absolute;top:50%;right:calc(var(--pad) + 2ch);transform:translateY(-50%);
+  font-size:2.4em;line-height:1;white-space:pre;pointer-events:none;
+  color:color-mix(in oklab,var(--faint) 55%,var(--paper));transition:color .2s}
+.gutter:hover span{color:var(--faint)}
