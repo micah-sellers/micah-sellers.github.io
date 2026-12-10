@@ -627,34 +627,46 @@ function updateFly(dt){
 // mostly up or down is a swipe to the next or previous stop when the finger lifts.
 const TOUCH=matchMedia('(pointer:coarse)').matches;   // touch-first device: free flight uses the on-screen pad below
 
-// On-screen flight pad (touch only). A thumb anywhere on the left half drops a stick there:
-// push to fly, distance from the centre is speed. Drag anywhere else to look. On the right,
-// held buttons for up, down and boost. Each finger is tracked on its own, so all of it works at once.
-const pad={stick:null,look:null,up:false,down:false,boost:false,held:new Map()};   // held: pointerId -> button
-const PAD_R=54,PAD_KNOB=22,PAD_DEAD=0.12;
+// On-screen flight pad (touch only), laid out in a band above the back button so it never sits
+// on the legend or the button. Left: a stick that lands wherever the thumb does (push to fly,
+// further is faster). Right: a climb/dive rocker and a boost button ringed by a speed gauge.
+// Dragging anywhere else looks around. Each finger is tracked on its own.
+const pad={stick:null,look:null,up:false,down:false,boost:false,held:new Map()};   // held: pointerId -> control
+const PAD_R=56,PAD_DEAD=0.12,PAD_GAP=16;
+const ROCK_W=54,ROCK_H=132,BOOST_R=42;
 function padLayout(){
-  const sy=H-28-PAD_R;                                                     // stick home, bottom left,
-  const sx=Math.max(28+PAD_R,W*0.14,sy-PAD_R<FLY_Y+CH+16?HUD_W+PAD_R+12:0);   // beside the legend on a short (landscape) screen
-  const by=H-BACK_PAD-BACK_H-26-40,bx=W-BACK_PAD-40;                       // boost sits above the back button
-  return{home:[sx,sy],boost:[bx,by,40],up:[bx-92,by-34,27],down:[bx-92,by+34,27]};
+  const bottom=H-BACK_PAD-BACK_H-PAD_GAP;                                 // the band ends above the back button
+  const bx=W-BACK_PAD-BOOST_R,by=bottom-BOOST_R;
+  const rx=bx-BOOST_R-PAD_GAP-ROCK_W,ry=bottom-ROCK_H;
+  const legendBottom=FLY_Y+CH+PAD_GAP;
+  const sy=bottom-PAD_R;                                                  // everything sits on one baseline
+  const sx=Math.max(BACK_PAD+PAD_R,sy-PAD_R<legendBottom?HUD_W+PAD_R+PAD_GAP:0);   // beside the legend on a short screen
+  return{home:[sx,sy],boost:[bx,by],rock:[rx,ry],legendBottom,bottom};
 }
-function padButtonAt(x,y){
-  const L=padLayout();
-  for(const b of['boost','up','down']){const[cx,cy,r]=L[b];if((x-cx)**2+(y-cy)**2<=(r+10)**2)return b;}
+function padControlAt(x,y){
+  const L=padLayout(),[bx,by]=L.boost,[rx,ry]=L.rock;
+  if((x-bx)**2+(y-by)**2<=(BOOST_R+8)**2)return'boost';
+  if(x>=rx-8&&x<=rx+ROCK_W+8&&y>=ry-8&&y<=ry+ROCK_H+8)return y<ry+ROCK_H/2?'up':'down';
   return null;
+}
+function clampStick(x,y){                     // keep a dropped stick clear of the legend and the screen edges
+  const L=padLayout();
+  y=clamp(y,PAD_R+BACK_PAD,L.bottom-PAD_R);
+  x=Math.max(x,BACK_PAD+PAD_R,y-PAD_R<L.legendBottom?HUD_W+PAD_R+PAD_GAP:0);
+  return[x,y];
 }
 function padStick(){                          // [right, forward], each -1..1, with a dead zone
   const s=pad.stick;if(!s)return[0,0];
-  let dx=(s.x-s.x0)/PAD_R,dy=(s.y0-s.y)/PAD_R;const m=Math.hypot(dx,dy);
+  const dx=(s.x-s.x0)/PAD_R,dy=(s.y0-s.y)/PAD_R,m=Math.hypot(dx,dy);
   if(m<PAD_DEAD)return[0,0];
   const k=Math.min(1,(m-PAD_DEAD)/(1-PAD_DEAD))/m;return[dx*k,dy*k];
 }
 function padDown(e){
   const r=cvs.getBoundingClientRect(),x=e.clientX-r.left,y=e.clientY-r.top;
   if(hudHit(x,y)!=null)return false;          // legend, land and back stay taps
-  const b=padButtonAt(x,y);
-  if(b){pad.held.set(e.pointerId,b);pad[b]=true;if(b==='boost'&&navigator.vibrate)navigator.vibrate(8);}
-  else if(x<W/2&&!pad.stick)pad.stick={id:e.pointerId,x0:x,y0:y,x,y};
+  const c=padControlAt(x,y);
+  if(c){pad.held.set(e.pointerId,c);pad[c]=true;if(navigator.vibrate)navigator.vibrate(c==='boost'?12:6);}
+  else if(x<W/2&&!pad.stick){const[x0,y0]=clampStick(x,y);pad.stick={id:e.pointerId,x0,y0,x,y};}
   else if(!pad.look)pad.look={id:e.pointerId,x,y};
   else return false;
   cvs.setPointerCapture(e.pointerId);return true;
@@ -662,51 +674,81 @@ function padDown(e){
 function padMove(e){
   const r=cvs.getBoundingClientRect(),x=e.clientX-r.left,y=e.clientY-r.top;
   if(pad.stick&&pad.stick.id===e.pointerId){
-    const s=pad.stick,dx=x-s.x0,dy=y-s.y0,m=Math.hypot(dx,dy);
-    if(m>PAD_R*1.6){s.x0=x-dx/m*PAD_R*1.6;s.y0=y-dy/m*PAD_R*1.6;}       // drag past the rim and the stick follows
+    const s=pad.stick,dx=x-s.x0,dy=y-s.y0,m=Math.hypot(dx,dy),lim=PAD_R*1.6;
+    if(m>lim)[s.x0,s.y0]=clampStick(x-dx/m*lim,y-dy/m*lim);              // drag past the rim and the stick follows
     s.x=x;s.y=y;
   }else if(pad.look&&pad.look.id===e.pointerId){flyLook((x-pad.look.x)*1.3,(y-pad.look.y)*1.3);pad.look.x=x;pad.look.y=y;}
 }
 function padUp(e){
   if(pad.stick&&pad.stick.id===e.pointerId)pad.stick=null;
   if(pad.look&&pad.look.id===e.pointerId)pad.look=null;
-  const b=pad.held.get(e.pointerId);
-  if(b){pad.held.delete(e.pointerId);pad[b]=[...pad.held.values()].includes(b);}
+  const c=pad.held.get(e.pointerId);
+  if(c){pad.held.delete(e.pointerId);pad[c]=[...pad.held.values()].includes(c);}
 }
 function padReset(){pad.stick=pad.look=null;pad.up=pad.down=pad.boost=false;pad.held.clear();}
+
+// Drawing: dark glass panels with hairline edges, white only where a finger is; small tracked
+// capitals for labels, the same voice as the title card's keycaps.
+const GLASS='rgba(14,16,24,0.62)',EDGE='rgba(255,255,255,0.16)',INK='rgba(255,255,255,0.92)';
+function padCaps(text,x,y,a){
+  ctx.font=`400 9px 'Fira Sans',sans-serif`;ctx.textBaseline='middle';
+  const sp=2.2,ch=[...text],w=ch.reduce((s,c)=>s+ctx.measureText(c).width+sp,-sp);
+  ctx.fillStyle=`rgba(255,255,255,${a})`;let cx=x-w/2;
+  for(const c of ch){ctx.fillText(c,cx,y);cx+=ctx.measureText(c).width+sp;}
+}
+const rrect=(x,y,w,h,r)=>ctx.roundRect?ctx.roundRect(x,y,w,h,r):ctx.rect(x,y,w,h);   // older Safari has no roundRect
+function chevron(x,y,dir,col){
+  ctx.strokeStyle=col;ctx.lineWidth=2;ctx.lineCap='round';ctx.lineJoin='round';
+  ctx.beginPath();ctx.moveTo(x-7,y+3.5*dir);ctx.lineTo(x,y-3.5*dir);ctx.lineTo(x+7,y+3.5*dir);ctx.stroke();
+}
 function drawPad(){
-  const L=padLayout(),on=hintT<8?1:Math.max(0,1-(hintT-8)/2);              // labels fade after the first few seconds
-  ctx.lineWidth=1;
-  // stick: a ghost at home until a thumb lands, then wherever it landed
+  const L=padLayout(),fade=hintT<8?1:Math.max(0,1-(hintT-8)/1.5);
+  ctx.save();ctx.textAlign='left';
+  // --- stick: a glass disc; the knob and an arc on the rim point where you are going
   const s=pad.stick,[cx,cy]=s?[s.x0,s.y0]:L.home;
-  let kx=cx,ky=cy;
-  if(s){const dx=s.x-cx,dy=s.y-cy,m=Math.hypot(dx,dy),c=Math.min(m,PAD_R);if(m>0){kx=cx+dx/m*c;ky=cy+dy/m*c;}}
-  ctx.fillStyle='rgba(0,0,0,0.35)';ctx.strokeStyle=`rgba(255,255,255,${s?0.55:0.3})`;
+  let kx=cx,ky=cy,m=0,ang=0;
+  if(s){const dx=s.x-cx,dy=s.y-cy,d=Math.hypot(dx,dy);m=Math.min(1,d/PAD_R);ang=Math.atan2(dy,dx);if(d>0){kx=cx+dx/d*m*PAD_R*0.62;ky=cy+dy/d*m*PAD_R*0.62;}}
+  ctx.globalAlpha=s?1:0.7;
+  ctx.fillStyle=GLASS;ctx.strokeStyle=EDGE;ctx.lineWidth=1;
   ctx.beginPath();ctx.arc(cx,cy,PAD_R,0,Math.PI*2);ctx.fill();ctx.stroke();
-  for(let i=0;i<4;i++){                                                    // four ticks on the rim
-    const a=i*Math.PI/2,c=Math.cos(a),n=Math.sin(a);
-    ctx.beginPath();ctx.moveTo(cx+c*(PAD_R-7),cy+n*(PAD_R-7));ctx.lineTo(cx+c*(PAD_R-2),cy+n*(PAD_R-2));ctx.stroke();
+  ctx.strokeStyle='rgba(255,255,255,0.07)';ctx.beginPath();ctx.arc(cx,cy,PAD_R*0.62,0,Math.PI*2);ctx.stroke();   // travel guide
+  if(m>PAD_DEAD){                                                          // heading arc, wider and brighter as you push
+    const half=0.35+0.45*m;
+    ctx.strokeStyle=`rgba(255,255,255,${0.35+0.6*m})`;ctx.lineWidth=3;ctx.lineCap='round';
+    ctx.beginPath();ctx.arc(cx,cy,PAD_R-4,ang-half,ang+half);ctx.stroke();
   }
-  ctx.fillStyle=`rgba(255,255,255,${s?0.75:0.22})`;
-  ctx.beginPath();ctx.arc(kx,ky,PAD_KNOB,0,Math.PI*2);ctx.fill();
-  // buttons: hairline circles that fill white while held, like the back button
-  const tri=(x,y,dir)=>{ctx.beginPath();ctx.moveTo(x-8,y+5*dir);ctx.lineTo(x+8,y+5*dir);ctx.lineTo(x,y-7*dir);ctx.closePath();ctx.fill();};
-  for(const b of['up','down','boost']){
-    const[x,y,r]=L[b],held=pad[b];
-    ctx.fillStyle=held?'rgb(255,255,255)':'rgba(0,0,0,0.45)';ctx.strokeStyle='rgba(255,255,255,0.6)';
-    ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2);ctx.fill();ctx.stroke();
-    ctx.fillStyle=held?'#000':'rgba(255,255,255,0.85)';
-    if(b==='up')tri(x,y,1);else if(b==='down')tri(x,y,-1);
-    else{for(const o of[-6,5]){ctx.beginPath();ctx.moveTo(x+o-5,y-9);ctx.lineTo(x+o+5,y);ctx.lineTo(x+o-5,y+9);ctx.lineTo(x+o-1,y);ctx.closePath();ctx.fill();}}
+  ctx.fillStyle=s?INK:'rgba(255,255,255,0.28)';
+  ctx.beginPath();ctx.arc(kx,ky,s?15:12,0,Math.PI*2);ctx.fill();
+  ctx.globalAlpha=1;
+  if(fade>0&&!s)padCaps('MOVE',L.home[0],L.home[1]-PAD_R-12,0.55*fade);
+  // --- rocker: one pill, climb on top, dive below
+  const[rx,ry]=L.rock,rr=ROCK_W/2,mid=ry+ROCK_H/2;
+  ctx.fillStyle=GLASS;ctx.strokeStyle=EDGE;ctx.lineWidth=1;
+  ctx.beginPath();rrect(rx+0.5,ry+0.5,ROCK_W-1,ROCK_H-1,rr);ctx.fill();ctx.stroke();
+  for(const[on,top]of[[pad.up,true],[pad.down,false]]){
+    if(on){ctx.fillStyle=INK;ctx.beginPath();rrect(rx+3,top?ry+3:mid+1.5,ROCK_W-6,ROCK_H/2-4.5,top?[rr-3,rr-3,6,6]:[6,6,rr-3,rr-3]);ctx.fill();}
+    chevron(rx+rr,top?ry+ROCK_H*0.25:ry+ROCK_H*0.75,top?1:-1,on?'#0b0d12':INK);
   }
-  if(on>0){
-    ctx.font=`300 13px 'Fira Sans',sans-serif`;ctx.textAlign='center';ctx.textBaseline='top';
-    ctx.fillStyle=`rgba(255,255,255,${0.55*on})`;
-    if(!s)ctx.fillText('move',L.home[0],L.home[1]+PAD_R+6);
-    ctx.fillText('boost',L.boost[0],L.boost[1]+L.boost[2]+6);
-    if(!pad.look){ctx.textBaseline='middle';ctx.fillText('drag to look',W*0.72,H*0.45);}
-    ctx.textAlign='left';ctx.textBaseline='top';
+  ctx.strokeStyle=EDGE;ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(rx+14,mid+0.5);ctx.lineTo(rx+ROCK_W-14,mid+0.5);ctx.stroke();
+  // --- boost: a round button inside a speed gauge (log scale, 270 degrees, open at the bottom)
+  const[bx,by]=L.boost,v=len(fly.vel),f=clamp(Math.log1p(v)/Math.log1p(360),0,1);
+  const a0=Math.PI*0.75,a1=Math.PI*2.25;
+  ctx.lineCap='round';ctx.lineWidth=3;
+  ctx.strokeStyle='rgba(255,255,255,0.1)';ctx.beginPath();ctx.arc(bx,by,BOOST_R-2,a0,a1);ctx.stroke();
+  if(f>0.01){
+    const g=ctx.createLinearGradient(bx-BOOST_R,0,bx+BOOST_R,0);
+    g.addColorStop(0,'rgba(120,170,255,0.9)');g.addColorStop(1,pad.boost?'rgba(255,190,110,1)':'rgba(200,225,255,0.95)');
+    ctx.strokeStyle=g;ctx.beginPath();ctx.arc(bx,by,BOOST_R-2,a0,a0+(a1-a0)*f);ctx.stroke();
   }
+  const inner=BOOST_R-10;
+  ctx.fillStyle=pad.boost?INK:GLASS;ctx.strokeStyle=EDGE;ctx.lineWidth=1;
+  ctx.beginPath();ctx.arc(bx,by,inner,0,Math.PI*2);ctx.fill();ctx.stroke();
+  const col=pad.boost?'#0b0d12':INK;
+  chevron(bx,by-4,1,col);chevron(bx,by+4,1,col);                     // double chevron: faster
+  padCaps('BOOST',bx,by+BOOST_R+1,0.5);
+  // --- one line of help, centred above the controls, gone after a few seconds
+  if(fade>0)padCaps('DRAG ANYWHERE TO LOOK',W/2,Math.min(ry,L.home[1]-PAD_R)-30,0.6*fade);
+  ctx.restore();ctx.textBaseline='top';ctx.textAlign='left';
 }
 let mouseX=-1,mouseY=-1;
 let dragActive=false,dragLastX=0,dragLastY=0,dragMoved=false,gesture=null,downX=0,downY=0;
