@@ -14,11 +14,12 @@
 *{margin:0;padding:0;box-sizing:border-box}
 html,body{height:100%}
 body{background:#000;overflow:hidden;overscroll-behavior:none}
-canvas{display:block;cursor:default;touch-action:none}
+canvas{display:block;position:fixed;left:0;top:0;cursor:default;touch-action:none}
 </style>
 </head>
 <body>
-<canvas id="c" aria-label="ASCII solar system. Scroll or use the arrow keys to move between planets, press F to fly freely."></canvas>
+<canvas id="gl" aria-hidden="true"></canvas>
+<canvas id="c"aria-label="ASCII solar system. Scroll or use the arrow keys to move between planets, press F to fly freely."></canvas>
 <script defer src="https://cloud.umami.is/script.js" data-website-id="1aeccdb0-679f-4dd8-a84f-d0da7af9dc44"></script>
 <script>
 const CW=8,CH=13;   // glyph cell in px; Courier New is 0.6 em wide, so keep CW close to 0.6*CH
@@ -29,9 +30,137 @@ const CELL_FILL=0.38;   // 0 = off. Paints body cells with this fraction of thei
 const SUN_FILL=0.72;     // the sun is a light source, so its disc is filled much harder than anything else (0 = off)
 const FILL_SIZE=[6,14]; // body radius in glyph cells: no fill below the first, full fill above the second
 const GLYPH_GAIN=1.15;  // 1 = off. Glyph colour boost, applied in proportion to the fill under it
-const cvs=document.getElementById('c');
+const FONT=`${CH}px 'Courier New',monospace`;
+const cvs=document.getElementById('c');                // overlay: HUD, title, tint, and all input
 const ctx=cvs.getContext('2d');
 let GW,GH,W,H,DPR,rays=null;
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Renderer. The scene is a grid of cells, each a glyph over an optional fill.
+// Rather than one fillText per cell, each frame is packed into two GW x GH
+// textures (glyph colour + atlas slot, fill colour) and the GPU draws the lot in
+// one pass from an atlas of glyphs rasterised once by the browser's own text
+// engine, so it looks the same. The text engine draws dark text thinner than light
+// text, in 8 steps of luminance, so the atlas holds every glyph 8 times (bands laid
+// out 4 x 2) and the shader picks the band from the glyph's colour. Without WebGL2,
+// or while the context is lost, the same packed grid is drawn with canvas 2D instead.
+// ─────────────────────────────────────────────────────────────────────────────
+const Renderer=(()=>{
+  const COLS=16,el=document.getElementById('gl');     // a band is COLS x COLS glyph slots
+  const atlas=document.createElement('canvas'),actx=atlas.getContext('2d');
+  const chars=[''],slots=new Map();                    // slot 0 means "no glyph"
+  let SW,SH,PAD,BASE,atlasDirty=true,gl=null,u={};
+  const VS=`#version 300 es
+    void main(){vec2 v=vec2((gl_VertexID<<1)&2,gl_VertexID&2);gl_Position=vec4(v*2.-1.,0,1);}`;
+  // Glyphs overhang their cell by a pixel or so, so each pixel also takes ink from its
+  // neighbours, in the order fillText drew them: the row above, the left cell, its own, the right cell.
+  const FS=`#version 300 es
+    precision highp float;
+    uniform sampler2D uGlyph,uFill,uAtlas;
+    uniform vec2 uCell;uniform ivec2 uGrid,uSlot;uniform int uPad;uniform float uH,uBase;
+    out vec4 o;
+    vec4 ink(ivec2 c,vec2 p){
+      if(any(lessThan(c,ivec2(0)))||any(greaterThanEqual(c,uGrid)))return vec4(0);
+      vec4 g=texelFetch(uGlyph,c,0);int i=int(g.a*255.+.5);
+      // fillText snaps the baseline, not the top, to whole pixels; the atlas glyphs sit at whole-pixel tops
+      vec2 org=vec2(c)*uCell;
+      org=vec2(floor(org.x+.5),floor(org.y+uBase+.5)-floor(uBase+.5));
+      ivec2 q=ivec2(floor(p)-org)+uPad;
+      if(i==0||any(lessThan(q,ivec2(0)))||any(greaterThanEqual(q,uSlot)))return vec4(0);
+      ivec3 b=ivec3(g.rgb*255.+.5);
+      int band=((b.r*54+b.g*183+b.b*19)>>8)>>5;     // the text engine's luminance, in 8 steps
+      ivec2 at=(ivec2(band%4,band/4)*${COLS}+ivec2(i%${COLS},i/${COLS}))*uSlot+q;
+      return vec4(g.rgb,texelFetch(uAtlas,at,0).a);
+    }
+    void main(){
+      vec2 p=vec2(gl_FragCoord.x,uH-gl_FragCoord.y);
+      ivec2 c=ivec2(floor(p/uCell));
+      vec4 k=all(lessThan(c,uGrid))?texelFetch(uFill,c,0):vec4(0);
+      vec3 col=k.rgb*k.a;                              // alpha is the fill's on/off flag
+      k=ink(c+ivec2(0,-1),p);col=mix(col,k.rgb,k.a);
+      k=ink(c+ivec2(-1,0),p);col=mix(col,k.rgb,k.a);
+      k=ink(c,p);col=mix(col,k.rgb,k.a);
+      k=ink(c+ivec2(1,0),p);col=mix(col,k.rgb,k.a);
+      o=vec4(col,1);
+    }`;
+  function init(){
+    gl=el.getContext('webgl2',{alpha:false,antialias:false,depth:false,stencil:false});
+    if(!gl)return;
+    const prog=gl.createProgram();
+    for(const[type,src]of[[gl.VERTEX_SHADER,VS],[gl.FRAGMENT_SHADER,FS]]){
+      const s=gl.createShader(type);gl.shaderSource(s,src);gl.compileShader(s);gl.attachShader(prog,s);
+    }
+    gl.linkProgram(prog);
+    if(!gl.getProgramParameter(prog,gl.LINK_STATUS)){console.warn(gl.getProgramInfoLog(prog));gl=null;return;}
+    gl.useProgram(prog);
+    ['uGlyph','uFill','uAtlas'].forEach((name,i)=>{
+      gl.activeTexture(gl.TEXTURE0+i);gl.bindTexture(gl.TEXTURE_2D,gl.createTexture());
+      gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST);
+      gl.uniform1i(gl.getUniformLocation(prog,name),i);
+    });
+    for(const name of['uCell','uGrid','uSlot','uPad','uH','uBase'])u[name]=gl.getUniformLocation(prog,name);
+    atlasDirty=true;
+  }
+  function paint(i){                                   // glyph i in every band, on transparent, at a whole-pixel origin
+    for(let band=0;band<8;band++){
+      const x=((band%4)*COLS+i%COLS)*SW+PAD,y=((band>>2)*COLS+Math.floor(i/COLS))*SH+PAD,v=band*32+16;
+      actx.setTransform(DPR,0,0,DPR,x,y);actx.fillStyle=`rgb(${v},${v},${v})`;
+      actx.fillText(chars[i],0,0);
+    }
+    atlasDirty=true;
+  }
+  function upload(unit,w,h,src){
+    gl.activeTexture(gl.TEXTURE0+unit);
+    if(src instanceof Uint8Array)gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,w,h,0,gl.RGBA,gl.UNSIGNED_BYTE,src);
+    else gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,src);
+  }
+  function draw2D(){
+    const{glyph,fill}=R;
+    for(let cy=0;cy<GH;cy++)for(let cx=0;cx<GW;cx++){
+      const o=(cy*GW+cx)*4;
+      if(fill[o+3]){ctx.fillStyle=`rgb(${fill[o]},${fill[o+1]},${fill[o+2]})`;ctx.fillRect(cx*CW,cy*CH,CW,CH);}
+    }
+    ctx.font=FONT;ctx.textBaseline='top';
+    for(let cy=0;cy<GH;cy++)for(let cx=0;cx<GW;cx++){
+      const o=(cy*GW+cx)*4;
+      if(glyph[o+3]){ctx.fillStyle=`rgb(${glyph[o]},${glyph[o+1]},${glyph[o+2]})`;ctx.fillText(chars[glyph[o+3]],cx*CW,cy*CH);}
+    }
+  }
+  const R={
+    glyph:null,fill:null,
+    slotOf(ch){
+      let i=slots.get(ch);
+      if(i===undefined){
+        if(chars.length>255)return 0;
+        i=chars.push(ch)-1;slots.set(ch,i);paint(i);
+      }
+      return i;
+    },
+    resize(){
+      R.glyph=new Uint8Array(GW*GH*4);R.fill=new Uint8Array(GW*GH*4);
+      el.width=cvs.width;el.height=cvs.height;el.style.width=W+'px';el.style.height=H+'px';
+      PAD=Math.ceil(2*DPR);SW=Math.ceil(CW*DPR)+2*PAD;SH=Math.ceil(CH*DPR)+2*PAD;
+      atlas.width=SW*COLS*4;atlas.height=SH*COLS*2;
+      actx.font=FONT;actx.textBaseline='top';
+      BASE=-actx.measureText('H').alphabeticBaseline*DPR;  // the baseline's depth below the top, in device px
+      for(let i=1;i<chars.length;i++)paint(i);
+    },
+    draw(){
+      if(!gl||gl.isContextLost()){draw2D();return;}
+      upload(0,GW,GH,R.glyph);upload(1,GW,GH,R.fill);
+      if(atlasDirty){upload(2,0,0,atlas);atlasDirty=false;}
+      gl.viewport(0,0,el.width,el.height);
+      gl.uniform2f(u.uCell,CW*DPR,CH*DPR);gl.uniform2i(u.uGrid,GW,GH);gl.uniform2i(u.uSlot,SW,SH);
+      gl.uniform1i(u.uPad,PAD);gl.uniform1f(u.uH,el.height);gl.uniform1f(u.uBase,BASE);
+      gl.drawArrays(gl.TRIANGLES,0,3);
+    },
+  };
+  el.addEventListener('webglcontextlost',e=>e.preventDefault());   // drawn in 2D until it comes back
+  el.addEventListener('webglcontextrestored',init);
+  init();
+  return R;
+})();
+
 function resize(){
   DPR=Math.min(window.devicePixelRatio||1,2);
   W=innerWidth;H=innerHeight;
@@ -40,6 +169,7 @@ function resize(){
   ctx.setTransform(DPR,0,0,DPR,0,0);
   GW=Math.floor(W/CW);GH=Math.floor(H/CH);
   rays=new Float32Array(GW*GH*3);
+  Renderer.resize();
 }
 resize();addEventListener('resize',resize);
 
@@ -66,15 +196,20 @@ function hash32(x,y,s){
 }
 const fhash=(x,y,s)=>hash32(x,y,s)/0xFFFFFFFF;
 
-// smooth trilinear noise
+// smooth trilinear noise. Same values as fhash() at the eight corners, but the per-axis
+// products are shared between corners instead of being recomputed eight times.
+const hashMix=h=>{h>>>=0;h=Math.imul(h^(h>>>13),1540483477)>>>0;return((h^(h>>>15))>>>0)/0xFFFFFFFF;};
 function sNoise(x,y,z){
   const ix=Math.floor(x),iy=Math.floor(y),iz=Math.floor(z);
   const fx=x-ix,fy=y-iy,fz=z-iz;
   const ux=fx*fx*(3-2*fx),uy=fy*fy*(3-2*fy),uz=fz*fz*(3-2*fz);
-  return lerp(lerp(lerp(fhash(ix,iy,iz),    fhash(ix+1,iy,iz),   ux),
-                   lerp(fhash(ix,iy+1,iz),  fhash(ix+1,iy+1,iz), ux),uy),
-              lerp(lerp(fhash(ix,iy,iz+1),  fhash(ix+1,iy,iz+1), ux),
-                   lerp(fhash(ix,iy+1,iz+1),fhash(ix+1,iy+1,iz+1),ux),uy),uz);
+  const x0=Math.imul(ix,374761393),x1=Math.imul(ix+1,374761393);
+  const y0=Math.imul(iy,1376312589),y1=Math.imul(iy+1,1376312589);
+  const z0=Math.imul(iz,2654435761),z1=Math.imul(iz+1,2654435761);
+  return lerp(lerp(lerp(hashMix(x0^y0^z0),hashMix(x1^y0^z0),ux),
+                   lerp(hashMix(x0^y1^z0),hashMix(x1^y1^z0),ux),uy),
+              lerp(lerp(hashMix(x0^y0^z1),hashMix(x1^y0^z1),ux),
+                   lerp(hashMix(x0^y1^z1),hashMix(x1^y1^z1),ux),uy),uz);
 }
 
 const RAMP=' .`\'^"-~:;Il!i><+_?][}{1)(|/tfjrxnuvczXYUJCLQ0OZmwqpdbkhao*#MW&8%B@$';
@@ -181,11 +316,14 @@ const STOP_VIEW=[
 const OVERVIEW={pos:[0,380,470],tgt:[0,0,30],fov:62};   // frames Neptune's whole orbit
 const SUN_DIR=norm([9,12,15]);
 
-// Direction the camera sits relative to a planet: toward the sun, tilted up.
-// Returns a unit vector in world space.
+// Direction the camera sits relative to a planet: toward the sun but swung NIGHT_PEEK
+// round its orbit, so a crescent of the night side (city lights, aurora) is in view;
+// then tilted up. Returns a unit vector in world space.
+const NIGHT_PEEK=55*D2R;
 function stopCamDir(planetPos,up=0.55){
-  const toSun=norm(sub(bodyPos[0],planetPos));
-  return norm(add(mul(toSun,0.75),mul([0,1,0],up)));
+  const toSun=norm(sub(bodyPos[0],planetPos)),side=norm(cross(toSun,[0,1,0]));
+  const h=add(mul(toSun,Math.cos(NIGHT_PEEK)),mul(side,Math.sin(NIGHT_PEEK)));
+  return norm(add(mul(h,0.75),mul([0,1,0],up)));
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -527,6 +665,21 @@ function buildRays(cam){
       rays[k++]=x*il;rays[k++]=y*il;rays[k++]=z*il;
     }
   }
+}
+// The grid cells a sphere can cover, as [x0,y0,x1,y1] (empty when x0>x1 or y0>y1): the screen box
+// of its bounding cube's corners plus a cell of margin, or the whole grid if a corner is behind the
+// camera. Perspective keeps the cube's image inside the hull of its corners, so no hit is ever missed.
+function sphereCells(c,r,cam){
+  let x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity;
+  for(let k=0;k<8;k++){
+    const dx=c[0]+(k&1?r:-r)-cam.pos[0],dy=c[1]+(k&2?r:-r)-cam.pos[1],dz=c[2]+(k&4?r:-r)-cam.pos[2];
+    const fz=dx*cam.fwd[0]+dy*cam.fwd[1]+dz*cam.fwd[2];
+    if(fz<=1e-3)return[0,0,GW-1,GH-1];
+    const sx=((dx*cam.rgt[0]+dy*cam.rgt[1]+dz*cam.rgt[2])/(fz*cam.tanW)*0.5+0.5)*GW;
+    const sy=(0.5-(dx*cam.up[0]+dy*cam.up[1]+dz*cam.up[2])/(fz*cam.tanH)*0.5)*GH;
+    x0=Math.min(x0,sx);x1=Math.max(x1,sx);y0=Math.min(y0,sy);y1=Math.max(y1,sy);
+  }
+  return[Math.max(0,Math.floor(x0)-1),Math.max(0,Math.floor(y0)-1),Math.min(GW-1,Math.floor(x1)+1),Math.min(GH-1,Math.floor(y1)+1)];
 }
 function projectPt(p,cam){
   const d=sub(p,cam.pos);
@@ -968,59 +1121,73 @@ function moonSurface(m,nrm){
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// The active sun. A handful of active regions ride the (25-day) rotation in the
-// two sunspot belts. Each is a bipolar spot pair: umbra, penumbra, and a coronal
-// loop arching from one spot to the other, since that is what the loops are,
-// plasma strung along field lines between opposite polarities. Each region
-// cycles: loop grows, holds, swells and snaps; some cycles end in a flare, a
-// white flash at the footpoints and a spray of ejecta.
+// The sun, from real data: NASA SDO/HMI's map of the surface magnetic field over
+// Carrington rotation 2284 (6 May to 2 Jun 2024), the rotation that carried the
+// sunspot group behind the May 2024 aurora superstorm. Strong field is where the
+// sunspots are, moderate field is the bright faculae around them.
+// SUNMAP: 720x360 equirectangular (row 0 = north, column 0 = Carrington longitude 0),
+// one class per 0.5 degree cell: 0 quiet, 1 faculae, 2 penumbra, 3 umbra. Stored as
+// runs: each byte is a class in the top 2 bits and the run length minus 1 below.
+// It is unpacked into a max pyramid, so a cell seen from far away still shows the
+// most notable thing under it, the way one glyph has to stand for a whole patch.
 // ─────────────────────────────────────────────────────────────────────────────
-const SUN_SPIN=0.02;
-const REGIONS=Array.from({length:9},(_,k)=>{
-  const lat=(k%2?-1:1)*(9+fhash(k,1,211)*22)*D2R,lon=fhash(k,2,211)*Math.PI*2,sep=0.11+fhash(k,3,211)*0.07;
-  const dir=(la,lo)=>[Math.cos(la)*Math.cos(lo),Math.sin(la),Math.cos(la)*Math.sin(lo)];
-  return{a0:dir(lat,lon),b0:dir(lat+(fhash(k,4,211)-0.5)*0.05,lon+sep),size:0.7+fhash(k,5,211)*0.6,
-         T:30+fhash(k,6,211)*26,off:fhash(k,7,211)*60+k*9,h:0.07+fhash(k,8,211)*0.15,
-         a:[0,0,0],b:[0,0,0],n:[0,0,0],loop:0,rise:1,flare:-1,flash:0,cyc:0};
-});
-// Coronal mass ejections: the flare's jet keeps going as an expanding cloud that crosses the
-// inner system. It leaves radially, flattened toward the ecliptic; if an inner planet happens to
-// be roughly in the line of fire it is aimed to arrive where that planet will be, so now and then
-// one gets hit. A hit raises a storm on the planet: aurora on Earth, a flushed atmosphere elsewhere.
-const CMES=[],CME_LIFE=26,CME_REACH=78,CME_CONE=0.33;   // CME_CONE: half-angle (rad) inside which a planet counts as hit
-const STORM=new Float32Array(BODIES.length);
-function launchCME(g){
-  let dir=norm([g.n[0],g.n[1]*0.3,g.n[2]]);
-  for(let b=1;b<=4;b++){
-    const B=BODIES[b],tArr=CME_LIFE*Math.pow(B.orbitR/CME_REACH,1/0.85),a=(globT+tArr)*B.spd+B.ph;
-    const tgt=[Math.cos(a),0,Math.sin(a)];
-    if(dot(tgt,norm([dir[0],0,dir[2]]))>Math.cos(0.6)){dir=tgt;break;}
+const SUN_SPIN=0.02,SUN_FACE=49*D2R;   // SUN_FACE turns the May 2024 group toward the sun stop's camera at the start
+const SUNMAP=(b64=>{
+  const s=atob(b64),L=[new Uint8Array(720*360)];
+  for(let i=0,k=0;i<s.length;i++){const v=s.charCodeAt(i);L[0].fill(v>>6,k,k+=(v&63)+1);}
+  for(let l=1;l<4;l++){                                   // halve the resolution, keeping the strongest class
+    const p=L[l-1],w=720>>l,h=360>>l,a=new Uint8Array(w*h),pw=w*2;
+    for(let y=0;y<h;y++)for(let x=0;x<w;x++)
+      a[y*w+x]=Math.max(p[2*y*pw+2*x],p[2*y*pw+2*x+1],p[(2*y+1)*pw+2*x],p[(2*y+1)*pw+2*x+1]);
+    L.push(a);
   }
-  CMES.push({dir,t0:globT,seed:(globT*10)|0,front:0});
+  return L;
+})('Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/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Pz8/Pz8/Pw1APwlAPz8/Pz8/Pz8pQD8YQD8/Pz8/Pz8/PzRAPz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/PytAPz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/G0AIQD8/Pz8/Pz8/Pz8/DUE/Pz8/Pz8/Pz8/Pw5APz8/Pz8/IUA/Pz8/Pz8/Pz8/Pw5APz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8EQD8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/Pz8/NA==');
+function sunClass(lat,lon,lvl){
+  const w=720>>lvl,h=360>>lvl,u=((lon/(2*Math.PI))%1+1)%1;
+  return SUNMAP[lvl][Math.min(h-1,Math.floor((0.5-lat/Math.PI)*h))*w+Math.floor(u*w)];
 }
-function updateSun(dt){
-  const R=BODIES[0].r,ang=-globT*SUN_SPIN;
+// The ten strongest active regions in the same map, as [lat, lon] in degrees of the flux-weighted
+// centre of each polarity. A coronal loop arches between the two, since that is what the loops are:
+// plasma strung along field lines between opposite polarities. Each loop cycles: it grows, holds,
+// swells a little and fades.
+const REGIONS=[
+  [-18.9,13.2,-18.6,7.9],
+  [23.8,319.5,27.5,323.9],
+  [-14.5,146.2,-13.5,134.7],
+  [-14.6,213.5,-12.3,207.6],
+  [14.9,171.7,14.7,175.5],
+  [-8.8,163.0,-7.7,156.0],
+  [21.6,76.1,23.2,78.5],
+  [-22.6,98.1,-19.2,92.9],
+  [17.0,100.7,19.3,107.6],
+  [4.6,304.2,3.3,308.6]
+].map(([la1,lo1,la2,lo2],k)=>{
+  const dir=(la,lo)=>[Math.cos(la*D2R)*Math.cos(lo*D2R),Math.sin(la*D2R),Math.cos(la*D2R)*Math.sin(lo*D2R)];
+  const a0=dir(la1,lo1),b0=dir(la2,lo2),sep=Math.acos(clamp(dot(a0,b0),-1,1));
+  return{a0,b0,T:30+fhash(k,6,211)*26,off:fhash(k,7,211)*60+k*9,h:0.04+0.9*sep,
+         a:[0,0,0],b:[0,0,0],n:[0,0,0],loop:0,rise:1};
+});
+function updateSun(){
+  const ang=-(globT*SUN_SPIN+SUN_FACE);
   for(const g of REGIONS){
     const[ax,az]=spinY(g.a0[0],g.a0[2],ang),[bx,bz]=spinY(g.b0[0],g.b0[2],ang);
     g.a=[ax,g.a0[1],az];g.b=[bx,g.b0[1],bz];g.n=norm(add(g.a,g.b));
-    const tt=(globT+g.off)/g.T,p=tt%1;g.cyc=Math.floor(tt);
-    const erupts=fhash(g.cyc,Math.round(g.T*10),223)>0.86;   // most cycles end quietly
-    g.loop=sstep(0,0.08,p)*(1-sstep(0.78,0.9,p)*(erupts?1:0.0)-(erupts?0:sstep(0.9,1,p)));
-    g.rise=1+(erupts?1.2:0.25)*sstep(0.5,0.72,p);
-    g.flare=erupts&&p>0.68?(p-0.68)/0.32:-1;
-    g.flash=erupts?sstep(0.64,0.69,p)*(1-sstep(0.70,0.80,p)):0;
-    if(g.flare>=0&&!g.was)launchCME(g);
-    g.was=g.flare>=0;
+    const p=((globT+g.off)/g.T)%1;
+    g.loop=sstep(0,0.08,p)*(1-sstep(0.9,1,p));
+    g.rise=1+0.25*sstep(0.5,0.72,p);
   }
-  for(let i=CMES.length-1;i>=0;i--){
-    const c=CMES[i],age=globT-c.t0;
-    c.front=R+CME_REACH*Math.pow(age/CME_LIFE,0.85);
-    if(c.front>350){CMES.splice(i,1);continue;}                     // the shock carries on past Neptune long after the visible cloud has faded
-    // anything the front sweeps over gets a geomagnetic storm
-    for(let b=1;b<BODIES.length;b++){
-      const bp=bodyPos[b],d=len(bp);
-      if(Math.abs(d-c.front*0.95)<5&&dot(norm(bp),c.dir)>Math.cos(CME_CONE))STORM[b]=1;
-    }
+}
+
+// Geomagnetic storms: each planet gets one at random every 6 to 14 seconds. A storm
+// brightens that planet's aurora over STORM_RISE seconds, then dies down over STORM_FADE.
+const STORM=new Float32Array(BODIES.length),STORM_RISE=1.2,STORM_FADE=3;
+const stormAt=BODIES.map(()=>Math.random()*6),stormFrom=BODIES.map(()=>-1e9);
+function updateStorms(){
+  for(let b=1;b<BODIES.length;b++){
+    if(globT>=stormAt[b]){stormFrom[b]=globT;stormAt[b]=globT+6+Math.random()*8;}
+    const age=globT-stormFrom[b];
+    STORM[b]=sstep(0,STORM_RISE,age)*(1-sstep(STORM_RISE,STORM_RISE+STORM_FADE,age));
   }
 }
 
@@ -1078,7 +1245,7 @@ function frame(now){
   }
   updateHalley();
   updateSun();
-  for(let b=1;b<STORM.length;b++)STORM[b]=Math.max(0,STORM[b]-dt/9);   // storms die down over a few seconds
+  updateStorms();
 
   if(mode==='fly')updateFly(dt);else updateTour(dt);
 
@@ -1096,9 +1263,8 @@ function frame(now){
     else{infoI=navToI;prox=clamp((navT-0.62)/0.38,0,1);}
   }
 
-  ctx.fillStyle='#000';
-  ctx.fillRect(0,0,W,H);
-  ctx.font=`${CH}px 'Courier New',monospace`;
+  ctx.clearRect(0,0,W,H);                              // this canvas is the overlay; the scene is drawn under it by Renderer
+  ctx.font=FONT;
   ctx.textBaseline='top';
 
   const cam=Camera.build();lastCam=cam;
@@ -1142,16 +1308,25 @@ function frame(now){
     const ox=hp[0]-c[0],oy=hp[1]-c[1],oz=hp[2]-c[2],bq=ox*ts[0]+oy*ts[1]+oz*ts[2];
     return bq<0&&bq*bq-(ox*ox+oy*oy+oz*oz-r*r)>0;
   };
+  // degrees of the sun's surface under one cell, which picks the level of the sun map's pyramid
+  const sunFoot=CW*Math.max(0.01,len(sub(bodyPos[0],camPos))-BODIES[0].r)/pxPerUnit/BODIES[0].r/D2R;
+  const sunLvl=clamp(Math.ceil(Math.log2(sunFoot/0.5)),0,3);
   const sizeK=RC.map((b,i)=>sstep(FILL_SIZE[0],FILL_SIZE[1],b.r/Math.max(0.05,len(sub(bodyPos[i],camPos)))*pxPerUnit/CW));
 
   // --- main raycast ---
+  // each cell only tests the bodies whose screen box covers it, in the same order as vis
+  const visBox=vis.map(i=>sphereCells(bodyPos[i],RC[i].hasRing?RC[i].ringR2:RC[i].r,cam));
   for(let cy=0;cy<GH;cy++){
+    const row=[];
+    for(let vi=0;vi<vis.length;vi++)if(visBox[vi][1]<=cy&&cy<=visBox[vi][3])row.push(vi);
+    if(!row.length)continue;
     for(let cx=0;cx<GW;cx++){
       const k=(cy*GW+cx)*3,rx=rays[k],ry=rays[k+1],rz=rays[k+2];
       let minT=1e9,hitB=null,isRing=false,rd=null;
       const ro=camPos;
 
-      for(let vi=0;vi<vis.length;vi++){
+      for(let ri=0;ri<row.length;ri++){
+        const vi=row[ri];if(cx<visBox[vi][0]||cx>visBox[vi][2])continue;
         const i=vis[vi],body=RC[i];
         const b=ocx[i]*rx+ocy[i]*ry+ocz[i]*rz,disc=b*b-occ2[i];
         let tS=-1;
@@ -1193,7 +1368,7 @@ function frame(now){
         if(hitB.sun){
           // convecting plasma: the noise field is dragged around by a slower one (domain warping), so
           // cells swirl and fold instead of sliding past. Everything co-rotates with the spots.
-          const ft=globT*0.05,[sx,sz]=spinY(nrm[0],nrm[2],globT*SUN_SPIN),sy=nrm[1];
+          const ft=globT*0.05,[sx,sz]=spinY(nrm[0],nrm[2],globT*SUN_SPIN+SUN_FACE),sy=nrm[1];
           const wx=sNoise(sx*1.8+ft,sy*1.8,sz*1.8)-0.5,wy=sNoise(sx*1.8+7,sy*1.8+ft,sz*1.8+3)-0.5,wz=-(wx+wy)*0.7;
           const px=sx+wx*0.55,py=sy+wy*0.55,pz=sz+wz*0.55;
           const n1=sNoise(px*3.5+ft*0.6,py*3.5,pz*3.5);
@@ -1206,21 +1381,13 @@ function frame(now){
           cr=Math.floor(255*limb);
           cg=Math.floor(lerp(176,252,ht)*limb);
           cb=Math.floor(lerp(48,178,ht*ht)*limb);
-          for(const g of REGIONS){                          // sunspots and flare flash
-            const dn=dot(nrm,g.n);if(dn<0.93)continue;
-            for(const sp of[g.a,g.b]){
-              const wob=1+0.35*(sNoise(nrm[0]*30,nrm[1]*30,nrm[2]*30)-0.5);
-              const a=Math.acos(clamp(dot(nrm,sp),-1,1))/(g.size*wob);
-              if(a<0.066){
-                const um=a<0.034;                            // umbra, else the striated penumbra
-                cr=Math.floor(cr*(um?0.66:0.86));cg=Math.floor(cg*(um?0.42:0.70));cb=Math.floor(cb*(um?0.30:0.55));   // darker than the photosphere, still glowing
-                br*=um?0.6:0.82;
-              }else if(a<0.12){cr=Math.min(255,cr+14);cg=Math.min(255,cg+22);} // faculae: a bright fringe around the group
-            }
-            if(g.flash>0){
-              const f=g.flash*sstep(0.93,0.995,dn);
-              cr=Math.floor(lerp(cr,255,f));cg=Math.floor(lerp(cg,255,f));cb=Math.floor(lerp(cb,235,f));br=lerp(br,1,f);
-            }
+          const sc=sunClass(Math.asin(clamp(sy,-1,1)),Math.atan2(sz,sx),sunLvl);   // the real map, in the sun's own frame
+          if(sc>=2){                                         // umbra, or the striated penumbra around it
+            const um=sc===3;
+            cr=Math.floor(cr*(um?0.66:0.86));cg=Math.floor(cg*(um?0.42:0.70));cb=Math.floor(cb*(um?0.30:0.55));   // darker than the photosphere, still glowing
+            br*=um?0.6:0.82;
+          }else if(sc===1){                                  // faculae: bright, and brightest toward the limb, as they really are
+            const f=2-facing;cr=Math.min(255,cr+14*f|0);cg=Math.min(255,cg+22*f|0);
           }
         }else{
           let diffuse=clamp(0.2+0.8*dot(nrm,toSun),0,1);
@@ -1312,8 +1479,8 @@ function frame(now){
   // --- corona: no crisp limb. A dithered glow with slow streamers, brightest at the edge ---
   {
     const R=BODIES[0].r,sp=bodyPos[0],ox=camPos[0]-sp[0],oy=camPos[1]-sp[1],oz=camPos[2]-sp[2],od2=ox*ox+oy*oy+oz*oz;
-    const reach=0.2,tick=Math.floor(globT*7);
-    if(od2>R*R&&vis.includes(0)&&Math.sqrt(od2)<420)for(let cy=0;cy<GH;cy++)for(let cx=0;cx<GW;cx++){
+    const reach=0.2,tick=Math.floor(globT*7),box=sphereCells(sp,R*(1+reach*1.6),cam);
+    if(od2>R*R&&vis.includes(0)&&Math.sqrt(od2)<420)for(let cy=box[1];cy<=box[3];cy++)for(let cx=box[0];cx<=box[2];cx++){
       const idx=cy*GW+cx;if(occ[idx])continue;
       const k=idx*3,rx=rays[k],ry=rays[k+1],rz=rays[k+2],b=-(ox*rx+oy*ry+oz*rz);if(b<=0)continue;
       const d=Math.sqrt(Math.max(0,od2-b*b));if(d<R||d>R*(1+reach*1.6))continue;
@@ -1330,7 +1497,7 @@ function frame(now){
     }
   }
 
-  // --- particle pass: coronal loops, flares, and the comet's coma and tails ---
+  // --- particle pass: coronal loops, and the comet's coma and tails ---
   // depth-tested points; they never write depth or take fill, so they layer like glowing gas
   const plot=(p,ch,r,g,b)=>{
     const dx=p[0]-camPos[0],dy=p[1]-camPos[1],dz=p[2]-camPos[2];
@@ -1362,48 +1529,6 @@ function frame(now){
             plot(q,'(){}~'[hash32(k*31+strand,Math.floor(t*40),tik>>2)%5],255*g.loop,(110+110*hot)*g.loop,(40+60*hot)*g.loop);
           }
         }
-      }
-      if(g.flare>=0){                                        // a large eruption reaches about half a solar radius
-        const f=g.flare;
-        for(let j=0;j<160;j++){
-          const jx=fhash(j,g.cyc,k+231)-0.5,jy=fhash(j,g.cyc,k+233)-0.5,jz=fhash(j,g.cyc,k+239)-0.5;
-          const dir=norm(add(g.n,[jx*0.16,jy*0.16,jz*0.16])),v=0.5+fhash(j,g.cyc,k+241);   // a tight jet, not a spray
-          const fj=f-fhash(j,g.cyc,k+243)*0.45;if(fj<0)continue;        // staggered launches: a continuous jet from the surface, not one puff
-          const d=R*(1.01+fj*v*1.9),fade=Math.pow(1-f,1.2)*(0.5+0.5*v)*(1-0.5*fj);
-          plot(mul(dir,d),fj<0.2?'*':'*+:.'[hash32(j,tik,k)%4],255*fade,lerp(250,130,fj)*fade,lerp(210,40,fj)*fade);
-        }
-      }
-    }
-    // CMEs, in the three parts every coronagraph image shows: a bright leading shell (a bubble of swept-up
-    // plasma that looks like a loop because you see more of it edge-on), a dark cavity inside it, and a
-    // bright knotted core (the erupted prominence). It grows self-similarly, keeping its angular width,
-    // and stays tied to the sun by two legs. All of it is points on simple shapes; nothing is simulated.
-    for(const c of CMES){
-      const age=(globT-c.t0)/CME_LIFE;if(age>=1)continue;
-      const F=c.front,dil=1/(1+F/(R*5)),fadeAll=Math.pow(1-age,0.5)*(0.62+0.38*dil);   // thins as it expands
-      const e1=norm(cross(c.dir,[0,1,0])),e2=cross(c.dir,e1);
-      const cen=F*0.77,rb=F*0.23;                                                   // bubble: nose at the front, radius a fixed share of it
-      for(let j=0;j<300;j++){                                                       // leading shell
-        const u=fhash(j,c.seed,261)*2-1,a=fhash(j,c.seed,263)*Math.PI*2,sq=Math.sqrt(1-u*u);
-        const thick=1-0.10*fhash(j,c.seed,269);
-        const lx=u*rb*0.82*thick,l1=Math.cos(a)*sq*rb*thick,l2=Math.sin(a)*sq*rb*thick;   // flattened a little along its travel
-        if(cen+lx<R*1.02)continue;
-        const q=add(mul(c.dir,cen+lx),add(mul(e1,l1),mul(e2,l2)));
-        const k=fadeAll*(0.45+0.55*(u*0.5+0.5))*(0.7+0.3*fhash(j,tik,271));         // nose brighter than the back
-        plot(q,u>0.3?'*':'.:+\''[hash32(j,c.seed,tik>>1)%4],255*k,lerp(245,190,age)*k,lerp(230,120,age)*k);
-      }
-      for(let j=0;j<70;j++){                                                        // core: twisted filament in the back half of the cavity
-        const t=fhash(j,c.seed,277),tw=t*9+globT*0.6,rr=rb*0.2*(0.4+fhash(j,c.seed,281));
-        const q=add(mul(c.dir,F*(0.66+0.16*t)),add(mul(e1,Math.cos(tw)*rr),mul(e2,Math.sin(tw)*rr)));
-        if(len(q)<R*1.02)continue;
-        const k=fadeAll*(0.8+0.2*fhash(j,tik,283));
-        plot(q,'#*%+'[hash32(j,c.seed,tik>>1)%4],255*k,lerp(170,90,age)*k,lerp(70,30,age)*k);
-      }
-      for(let j=0;j<60;j++){                                                        // legs back to the surface
-        const t=fhash(j,c.seed,287),side=j&1?1:-1,w=rb*0.92*t*t;
-        const q=add(mul(c.dir,lerp(R*1.02,cen,t)),mul(e1,side*w));
-        const k=fadeAll*(0.35+0.4*t);
-        plot(q,":.'"[j%3],255*k,215*k,160*k);
       }
     }
     // Halley
@@ -1441,22 +1566,28 @@ function frame(now){
     const proj=projectPt(bodyPos[bi],cam);
     if(proj||len(sub(camPos,bodyPos[bi]))<atm.r*4)atmLive.push(bi);   // skip shells behind the camera
   }
-  if(atmLive.length)for(let cy=0;cy<GH;cy++){
+  // only cells inside a shell's screen box are tested, with the ray-shell terms hoisted out of the loop
+  const atmO=atmLive.map(bi=>{const bp=bodyPos[bi],o=sub(camPos,bp);return{bi,bp,o,c:len2(o)-ATM[bi].r*ATM[bi].r,box:sphereCells(bp,ATM[bi].r,cam)};});
+  for(let cy=0;cy<GH;cy++){
+    const row=atmO.filter(a=>a.box[1]<=cy&&cy<=a.box[3]);
+    if(!row.length)continue;
     for(let cx=0;cx<GW;cx++){
       const idx=cy*GW+cx;
       if(occ[idx])continue;
-      const k=idx*3,rd=[rays[k],rays[k+1],rays[k+2]],ro=camPos;
-      for(const bi of atmLive){
-        const atm=ATM[bi];
-        const bp=bodyPos[bi];
-        const tA=raySphere(ro,rd,bp,atm.r);
-        if(tA<0)continue;
-        const hp=add(ro,mul(rd,tA));
+      const k=idx*3,rx=rays[k],ry=rays[k+1],rz=rays[k+2];
+      for(const{bi,bp,o,c,box}of row){
+        if(cx<box[0]||cx>box[2])continue;
+        const b=o[0]*rx+o[1]*ry+o[2]*rz,disc=b*b-c;
+        if(disc<0)continue;
+        const sq=Math.sqrt(disc);
+        let tA=-b-sq;if(tA<0.001)tA=-b+sq;
+        if(tA<0.001)continue;
+        const hp=[camPos[0]+rx*tA,camPos[1]+ry*tA,camPos[2]+rz*tA];
         const nrm=norm(sub(hp,bp));
         const toSun=norm(sub(bodyPos[0],hp));
-        const br=clamp(0.25+0.75*dot(nrm,toSun)+0.5*STORM[bi],0,1);
-        const st=STORM[bi]*0.45,c=[lerp(atm.col[0],255,st),lerp(atm.col[1],255,st),lerp(atm.col[2],255,st)],h=fhash(cx,cy,bi*311+29);
-        grid[idx]={ch:atmCS[Math.floor(h*atmCS.length)],r:Math.floor(c[0]*br),g:Math.floor(c[1]*br),b:Math.floor(c[2]*br)};
+        const br=clamp(0.25+0.75*dot(nrm,toSun),0,1);
+        const col=ATM[bi].col,h=fhash(cx,cy,bi*311+29);
+        grid[idx]={ch:atmCS[Math.floor(h*atmCS.length)],r:Math.floor(col[0]*br),g:Math.floor(col[1]*br),b:Math.floor(col[2]*br)};
         occ[idx]=3;
         break;
       }
@@ -1479,13 +1610,15 @@ function frame(now){
   }
 
   // --- orbit ring post-pass ---
+  const{fwd:cf,rgt:cr,up:cu}=cam;                       // projectPt() inlined: this runs ~15k times a frame
   for(const body of BODIES){
     if(!body.orbitR)continue;
     const nS=Math.max(200,Math.ceil(body.orbitR*14));
     for(let i=0;i<nS;i++){
-      const a=i/nS*Math.PI*2,p=[Math.cos(a)*body.orbitR,0,Math.sin(a)*body.orbitR];
-      const proj=projectPt(p,cam);if(!proj)continue;
-      const[gx,gy]=proj;
+      const a=i/nS*Math.PI*2,dx=Math.cos(a)*body.orbitR-camPos[0],dy=-camPos[1],dz=Math.sin(a)*body.orbitR-camPos[2];
+      const fz=dx*cf[0]+dy*cf[1]+dz*cf[2];if(fz<=0.001)continue;
+      const gx=Math.floor(((dx*cr[0]+dy*cr[1]+dz*cr[2])/(fz*cam.tanW)*0.5+0.5)*GW);
+      const gy=Math.floor((0.5-(dx*cu[0]+dy*cu[1]+dz*cu[2])/(fz*cam.tanH)*0.5)*GH);
       if(gx<0||gx>=GW||gy<0||gy>=GH)continue;
       const idx=gy*GW+gx;
       if(!occ[idx])grid[idx]={ch:'.',r:38,g:38,b:58};
@@ -1527,26 +1660,25 @@ function frame(now){
 
   */
 
-  // --- render grid ---
-  if(CELL_FILL>0||SUN_FILL>0){
-    for(let cy=0;cy<GH;cy++)for(let cx=0;cx<GW;cx++){
-      const idx=cy*GW+cx;
-      if(occ[idx]===5){const c=grid[idx],g=c.glow*c.glow*CELL_FILL*1.1;ctx.fillStyle=`rgb(${255*g|0},${120*g|0},${30*g|0})`;ctx.fillRect(cx*CW,cy*CH,CW,CH);continue;}   // corona: a soft wash, strongest at the limb
-      const f=fillK[idx]<0?-fillK[idx]*SUN_FILL:fillK[idx]*CELL_FILL;   // negative = the sun, faded in by on-screen size like everything elseif(f<0.004||occ[idx]!==1)continue;   // occ 1 = solid body; rings and atmospheres never fill
-      const cell=grid[idx];if(!cell)continue;
-      const u=cell.fill;
-      ctx.fillStyle=u?`rgb(${u[0]*f|0},${u[1]*f|0},${u[2]*f|0})`:`rgb(${cell.r*f|0},${cell.g*f|0},${cell.b*f|0})`;ctx.fillRect(cx*CW,cy*CH,CW,CH);
+  // --- render grid: pack each cell into glyph bytes (rgb + atlas slot) and fill bytes (rgb + on) ---
+  const{glyph:gB,fill:fB}=Renderer;
+  for(let idx=0;idx<N;idx++){
+    const cell=grid[idx],o=idx*4;
+    gB[o+3]=0;fB[o+3]=0;
+    if(!cell)continue;
+    let f=0,u=null;
+    if(occ[idx]===5){f=cell.glow*cell.glow*CELL_FILL*1.1;u=[255,120,30];}             // corona: a soft wash, strongest at the limb
+    else if(occ[idx]===1){                                                             // occ 1 = solid body; rings and atmospheres never fill
+      f=fillK[idx]<0?-fillK[idx]*SUN_FILL:fillK[idx]*CELL_FILL;                       // negative = the sun, faded in by on-screen size like everything else
+      u=cell.fill||[cell.r,cell.g,cell.b];
+    }
+    if(f>=0.004){fB[o]=u[0]*f|0;fB[o+1]=u[1]*f|0;fB[o+2]=u[2]*f|0;fB[o+3]=255;}
+    if(cell.ch!==' '){
+      const k=occ[idx]===1?1+(GLYPH_GAIN-1)*Math.max(0,fillK[idx]):1;
+      gB[o]=Math.min(255,cell.r*k)|0;gB[o+1]=Math.min(255,cell.g*k)|0;gB[o+2]=Math.min(255,cell.b*k)|0;gB[o+3]=Renderer.slotOf(cell.ch);
     }
   }
-  for(let cy=0;cy<GH;cy++){
-    for(let cx=0;cx<GW;cx++){
-      const idx=cy*GW+cx,cell=grid[idx];
-      if(cell&&cell.ch!==' '){
-        const k=occ[idx]===1?1+(GLYPH_GAIN-1)*Math.max(0,fillK[idx]):1;
-        ctx.fillStyle=`rgb(${Math.min(255,cell.r*k)|0},${Math.min(255,cell.g*k)|0},${Math.min(255,cell.b*k)|0})`;ctx.fillText(cell.ch,cx*CW,cy*CH);
-      }
-    }
-  }
+  Renderer.draw();
 
   // --- atmosphere tint overlay ---
   for(let bi=1;bi<BODIES.length;bi++){
