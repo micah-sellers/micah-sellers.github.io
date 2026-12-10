@@ -517,18 +517,18 @@ function slideAt(){
     p-=d;
   }
 }
-// the skies to draw: within SKY_FADE screen heights of a hand-over between two stops, both of
-// their skies, crossfading; otherwise just the current stop's
-const SKY_FADE=0.35;
+// the sky to draw: within SKY_SWAP screen heights of a hand-over between two stops, both stops'
+// skies and how far the stars have got from one to the other (0..1); otherwise the current stop's
+const SKY_SWAP=0.55;
 function slideSky(){
   const p=slideProgress(),segs=slide.segs;
   let at=0;
   for(let j=0;j<segs.length-1;j++){
     at+=Math.abs(segs[j].b-segs[j].a);
-    const t=(p-at)/SKY_FADE;
-    if(t>-1&&t<1){const w=smoother((t+1)/2);return[[segs[j],1-w],[segs[j+1],w]];}
+    const t=(p-at)/SKY_SWAP;
+    if(t>-1&&t<1)return[segs[j],segs[j+1],(t+1)/2];
   }
-  return[[slideAt(),1]];
+  return[slideAt(),null,0];
 }
 // a stop's pose moved along its camera's up axis by off screen heights
 function slidPose(c){
@@ -867,7 +867,24 @@ const ringGap=rho=>rho>1.95&&rho<2.03;                                          
 const STARS=[];
 for(let i=0;i<1500;i++){
   const y=fhash(i,0,77)*2-1,a=fhash(i,0,88)*Math.PI*2,s=Math.sqrt(1-y*y);
-  STARS.push([Math.cos(a)*s,y,Math.sin(a)*s,fhash(i,0,99)]);
+  STARS.push([Math.cos(a)*s,y,Math.sin(a)*s,fhash(i,0,99),fhash(i,0,55)]);   // direction, brightness, when it leaves in a sky swap
+}
+
+// a star's device-pixel position under a camera, or null behind it
+function starPx(sc,s,pxW,pxH){
+  const fz=s[0]*sc.fwd[0]+s[1]*sc.fwd[1]+s[2]*sc.fwd[2];if(fz<=0.05)return null;
+  return[((s[0]*sc.rgt[0]+s[1]*sc.rgt[1]+s[2]*sc.rgt[2])/(fz*sc.tanW)*0.5+0.5)*pxW,
+         (0.5-(s[0]*sc.up[0]+s[1]*sc.up[1]+s[2]*sc.up[2])/(fz*sc.tanH)*0.5)*pxH];
+}
+const stopCam=stop=>(P=>buildCam(P.pos,P.tgt,P.fov))(stopPose(stop.si,stop.yaw,stop.pitch));
+// a sky swap: the stars on screen in each sky, paired at random (by their hash), fixed for the swap
+let starSwap=null;
+function pairStars(from,to,A,B,pxW,pxH){
+  const seen=sc=>STARS.map((s,i)=>[s,i]).filter(([s])=>{const q=starPx(sc,s,pxW,pxH);return q&&q[0]>=0&&q[0]<pxW&&q[1]>=0&&q[1]<pxH;})
+                       .sort((p,q)=>p[0][4]-q[0][4]).map(([,i])=>i);
+  const a=seen(A),b=seen(B),n=Math.min(a.length,b.length),pairs=[];
+  for(let k=0;k<n;k++)pairs.push([a[k],b[(k*7919)%n]]);     // a fixed shuffle of the second list
+  return{from,to,pairs,out:a.slice(n),in:b.slice(n)};
 }
 
 // --- asteroid belt: small tumbling rocks between Mars and Jupiter ---
@@ -1427,18 +1444,35 @@ function frame(now){
   const pxPerUnit=(GW*CW*0.5)/cam.tanW;
   buildRays(cam);
 
-  // stars: their own layer at exact pixels (see Renderer). Between two stops of a slide the
-  // two skies crossfade in place, so the background never jumps or moves.
+  // stars: their own layer at exact pixels (see Renderer). When a slide hands over from one stop
+  // to the next, the stars on screen in the old sky fly to the places of the stars on screen in
+  // the new one, paired at random so they cross each other, each leaving a short fading trail.
+  // Two neighbouring stops look 75-110 degrees apart, so few stars are in both skies; pairing
+  // by what is on screen keeps every flight on screen. Unpaired stars fade out or in in place.
   Renderer.starN=0;
-  const pxW=GW*CW*DPR,pxH=GH*CH*DPR,skies=SNAP_NAV&&mode==='tour'&&navT<1&&slide?slideSky():[[null,1]];
-  for(const[stop,w]of skies){
-    if(w<0.01)continue;
-    const sc=stop?(P=>buildCam(P.pos,P.tgt,P.fov))(stopPose(stop.si,stop.yaw,stop.pitch)):cam;
-    for(const s of STARS){
-      const fz=s[0]*sc.fwd[0]+s[1]*sc.fwd[1]+s[2]*sc.fwd[2];if(fz<=0)continue;
-      const x=((s[0]*sc.rgt[0]+s[1]*sc.rgt[1]+s[2]*sc.rgt[2])/(fz*sc.tanW)*0.5+0.5)*pxW;
-      const y=(0.5-(s[0]*sc.up[0]+s[1]*sc.up[1]+s[2]*sc.up[2])/(fz*sc.tanH)*0.5)*pxH;
-      if(x>=0&&x<pxW&&y>=0&&y<pxH)Renderer.addStar(x,y,Math.floor(50+s[3]*110),w);
+  {
+    const pxW=GW*CW*DPR,pxH=GH*CH*DPR;
+    const grey=s=>Math.floor(50+s[3]*110);
+    const put=(x,y,g,w)=>{if(w>0.01&&x>=0&&x<pxW&&y>=0&&y<pxH)Renderer.addStar(x,y,g,w);};
+    const[from,to,u]=SNAP_NAV&&mode==='tour'&&navT<1&&slide?slideSky():[null,null,0];
+    if(!to){starSwap=null;for(const s of STARS){const q=starPx(cam,s,pxW,pxH);if(q)put(q[0],q[1],grey(s),1);}}
+    else{
+      const A=stopCam(from),B=stopCam(to);
+      if(!starSwap||starSwap.from!==from||starSwap.to!==to)starSwap=pairStars(from,to,A,B,pxW,pxH);
+      const TRAIL=6,LAG=0.022,at=(d,v)=>smoother(clamp((v-0.4*d)/0.6,0,1));   // staggered departures
+      for(const[i,j]of starSwap.pairs){
+        const sa=STARS[i],sb=STARS[j],a=starPx(A,sa,pxW,pxH),b=starPx(B,sb,pxW,pxH);
+        if(!a||!b)continue;
+        const d=sa[4],e=at(d,u),x=lerp(a[0],b[0],e),y=lerp(a[1],b[1],e),g=Math.round(lerp(grey(sa),grey(sb),e));
+        put(x,y,g,1);
+        for(let k=1;k<=TRAIL;k++){                       // dimmer copies where it just was; none once it settles
+          const ek=at(d,u-k*LAG),tx=lerp(a[0],b[0],ek),ty=lerp(a[1],b[1],ek);
+          if(Math.hypot(tx-x,ty-y)<1.5*DPR*k)break;
+          put(tx,ty,g,0.5*(1-k/(TRAIL+1)));
+        }
+      }
+      for(const i of starSwap.out){const q=starPx(A,STARS[i],pxW,pxH);if(q)put(q[0],q[1],grey(STARS[i]),1-smoother(u));}
+      for(const j of starSwap.in){const q=starPx(B,STARS[j],pxW,pxH);if(q)put(q[0],q[1],grey(STARS[j]),smoother(u));}
     }
   }
 
