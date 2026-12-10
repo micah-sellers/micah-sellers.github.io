@@ -44,12 +44,15 @@ let GW,GH,W,H,DPR,rays=null;
 // text, in 8 steps of luminance, so the atlas holds every glyph 8 times (bands laid
 // out 4 x 2) and the shader picks the band from the glyph's colour. Without WebGL2,
 // or while the context is lost, the same packed grid is drawn with canvas 2D instead.
+// The one exception to the grid is the stars: each is the '.' glyph placed at its exact
+// pixel, so the sky drifts smoothly instead of hopping a cell at a time. Anything drawn in
+// a cell hides the stars behind it, exactly as when they lived in the grid.
 // ─────────────────────────────────────────────────────────────────────────────
 const Renderer=(()=>{
   const COLS=16,el=document.getElementById('gl');     // a band is COLS x COLS glyph slots
   const atlas=document.createElement('canvas'),actx=atlas.getContext('2d');
   const chars=[''],slots=new Map();                    // slot 0 means "no glyph"
-  let SW,SH,PAD,BASE,atlasDirty=true,gl=null,u={};
+  let SW,SH,PAD,BASE,DOT,atlasDirty=true,gl=null,main,star,starBuf,starVao,u={},us={};
   const VS=`#version 300 es
     void main(){vec2 v=vec2((gl_VertexID<<1)&2,gl_VertexID&2);gl_Position=vec4(v*2.-1.,0,1);}`;
   // Glyphs overhang their cell by a pixel or so, so each pixel also takes ink from its
@@ -83,22 +86,59 @@ const Renderer=(()=>{
       k=ink(c+ivec2(1,0),p);col=mix(col,k.rgb,k.a);
       o=vec4(col,1);
     }`;
+  // Stars: one point per star, the size of a glyph slot, its top-left at a whole pixel.
+  const SVS=`#version 300 es
+    in vec4 aStar;                                     // slot top-left (device px), grey 0..255, weight
+    uniform vec2 uView;uniform float uSize;
+    flat out vec2 vStar;
+    void main(){
+      vec2 c=aStar.xy+uSize*.5;vStar=aStar.zw;
+      gl_Position=vec4(c.x/uView.x*2.-1.,1.-c.y/uView.y*2.,0,1);gl_PointSize=uSize;
+    }`;
+  const SFS=`#version 300 es
+    precision highp float;
+    uniform sampler2D uGlyph,uFill,uAtlas;
+    uniform vec2 uCell;uniform ivec2 uGrid,uSlot;uniform float uH,uSize;uniform int uDot;
+    flat in vec2 vStar;
+    out vec4 o;
+    void main(){
+      ivec2 q=ivec2(gl_PointCoord*uSize);
+      if(any(greaterThanEqual(q,uSlot)))discard;
+      ivec2 c=ivec2(floor(vec2(gl_FragCoord.x,uH-gl_FragCoord.y)/uCell));
+      // anything in the cell, even a blank one marked covered, hides the star
+      if(any(greaterThanEqual(c,uGrid))||texelFetch(uFill,c,0).a>0.||texelFetch(uGlyph,c,0).a>0.)discard;
+      int band=int(vStar.x)>>5;                        // grey, so its luminance is itself
+      ivec2 at=(ivec2(band%4,band/4)*${COLS}+ivec2(uDot%${COLS},uDot/${COLS}))*uSlot+q;
+      o=vec4(vec3(vStar.x/255.),texelFetch(uAtlas,at,0).a*vStar.y);
+    }`;
+  function program(vs,fs){
+    const prog=gl.createProgram();
+    for(const[type,src]of[[gl.VERTEX_SHADER,vs],[gl.FRAGMENT_SHADER,fs]]){
+      const s=gl.createShader(type);gl.shaderSource(s,src);gl.compileShader(s);gl.attachShader(prog,s);
+    }
+    gl.bindAttribLocation(prog,0,'aStar');
+    gl.linkProgram(prog);
+    if(!gl.getProgramParameter(prog,gl.LINK_STATUS)){console.warn(gl.getProgramInfoLog(prog));return null;}
+    gl.useProgram(prog);
+    ['uGlyph','uFill','uAtlas'].forEach((name,i)=>gl.uniform1i(gl.getUniformLocation(prog,name),i));
+    return prog;
+  }
   function init(){
     gl=el.getContext('webgl2',{alpha:false,antialias:false,depth:false,stencil:false});
     if(!gl)return;
-    const prog=gl.createProgram();
-    for(const[type,src]of[[gl.VERTEX_SHADER,VS],[gl.FRAGMENT_SHADER,FS]]){
-      const s=gl.createShader(type);gl.shaderSource(s,src);gl.compileShader(s);gl.attachShader(prog,s);
-    }
-    gl.linkProgram(prog);
-    if(!gl.getProgramParameter(prog,gl.LINK_STATUS)){console.warn(gl.getProgramInfoLog(prog));gl=null;return;}
-    gl.useProgram(prog);
-    ['uGlyph','uFill','uAtlas'].forEach((name,i)=>{
+    main=program(VS,FS);star=program(SVS,SFS);
+    if(!main||!star){gl=null;return;}
+    for(let i=0;i<3;i++){
       gl.activeTexture(gl.TEXTURE0+i);gl.bindTexture(gl.TEXTURE_2D,gl.createTexture());
       gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST);
-      gl.uniform1i(gl.getUniformLocation(prog,name),i);
-    });
-    for(const name of['uCell','uGrid','uSlot','uPad','uH','uBase'])u[name]=gl.getUniformLocation(prog,name);
+    }
+    for(const name of['uCell','uGrid','uSlot','uPad','uH','uBase'])u[name]=gl.getUniformLocation(main,name);
+    for(const name of['uCell','uGrid','uSlot','uH','uSize','uDot','uView'])us[name]=gl.getUniformLocation(star,name);
+    starVao=gl.createVertexArray();gl.bindVertexArray(starVao);
+    starBuf=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,starBuf);
+    gl.enableVertexAttribArray(0);gl.vertexAttribPointer(0,4,gl.FLOAT,false,0,0);
+    gl.bindVertexArray(null);
+    gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);
     atlasDirty=true;
   }
   function paint(i){                                   // glyph i in every band, on transparent, at a whole-pixel origin
@@ -118,16 +158,31 @@ const Renderer=(()=>{
     const{glyph,fill}=R;
     for(let cy=0;cy<GH;cy++)for(let cx=0;cx<GW;cx++){
       const o=(cy*GW+cx)*4;
-      if(fill[o+3]){ctx.fillStyle=`rgb(${fill[o]},${fill[o+1]},${fill[o+2]})`;ctx.fillRect(cx*CW,cy*CH,CW,CH);}
+      if(fill[o+3]===255){ctx.fillStyle=`rgb(${fill[o]},${fill[o+1]},${fill[o+2]})`;ctx.fillRect(cx*CW,cy*CH,CW,CH);}
     }
     ctx.font=FONT;ctx.textBaseline='top';
     for(let cy=0;cy<GH;cy++)for(let cx=0;cx<GW;cx++){
       const o=(cy*GW+cx)*4;
       if(glyph[o+3]){ctx.fillStyle=`rgb(${glyph[o]},${glyph[o+1]},${glyph[o+2]})`;ctx.fillText(chars[glyph[o+3]],cx*CW,cy*CH);}
     }
+    const st=R.stars;                                  // stars: hidden by whatever is in the cell under the dot
+    for(let k=0;k<R.starN*4;k+=4){
+      const cx=Math.floor((st[k]+DOT[0])/(CW*DPR)),cy=Math.floor((st[k+1]+DOT[1])/(CH*DPR)),o=(cy*GW+cx)*4;
+      if(cx>=GW||cy>=GH||cx<0||cy<0||fill[o+3]||glyph[o+3])continue;
+      ctx.globalAlpha=st[k+3];ctx.fillStyle=`rgb(${st[k+2]},${st[k+2]},${st[k+2]})`;
+      ctx.fillText('.',(st[k]+PAD)/DPR,(st[k+1]+PAD)/DPR);
+    }
+    ctx.globalAlpha=1;
   }
   const R={
     glyph:null,fill:null,
+    stars:new Float32Array(4*4096),starN:0,
+    // a star whose dot lands at device pixel (x,y); weight fades it (the sky crossfading between stops)
+    addStar(x,y,grey,w){
+      if(R.starN>=4096)return;
+      const k=R.starN++*4;
+      R.stars[k]=Math.round(x-DOT[0]);R.stars[k+1]=Math.round(y-DOT[1]);R.stars[k+2]=grey;R.stars[k+3]=w;
+    },
     slotOf(ch){
       let i=slots.get(ch);
       if(i===undefined){
@@ -144,15 +199,28 @@ const Renderer=(()=>{
       actx.font=FONT;actx.textBaseline='top';
       BASE=-actx.measureText('H').alphabeticBaseline*DPR;  // the baseline's depth below the top, in device px
       for(let i=1;i<chars.length;i++)paint(i);
+      // where the '.' glyph's ink sits in its slot, so a star's dot lands on its exact pixel
+      const d=R.slotOf('.'),img=actx.getImageData(((7%4)*COLS+d%COLS)*SW,(COLS+Math.floor(d/COLS))*SH,SW,SH).data;
+      let sx=0,sy=0,sa=0;
+      for(let y=0;y<SH;y++)for(let x=0;x<SW;x++){const a=img[(y*SW+x)*4+3];sx+=a*(x+.5);sy+=a*(y+.5);sa+=a;}
+      DOT=sa?[sx/sa,sy/sa]:[SW/2,SH/2];
     },
     draw(){
       if(!gl||gl.isContextLost()){draw2D();return;}
       upload(0,GW,GH,R.glyph);upload(1,GW,GH,R.fill);
       if(atlasDirty){upload(2,0,0,atlas);atlasDirty=false;}
       gl.viewport(0,0,el.width,el.height);
+      gl.useProgram(main);
       gl.uniform2f(u.uCell,CW*DPR,CH*DPR);gl.uniform2i(u.uGrid,GW,GH);gl.uniform2i(u.uSlot,SW,SH);
       gl.uniform1i(u.uPad,PAD);gl.uniform1f(u.uH,el.height);gl.uniform1f(u.uBase,BASE);
       gl.drawArrays(gl.TRIANGLES,0,3);
+      if(!R.starN)return;
+      gl.useProgram(star);gl.bindVertexArray(starVao);
+      gl.bindBuffer(gl.ARRAY_BUFFER,starBuf);gl.bufferData(gl.ARRAY_BUFFER,R.stars.subarray(0,R.starN*4),gl.DYNAMIC_DRAW);
+      gl.uniform2f(us.uCell,CW*DPR,CH*DPR);gl.uniform2i(us.uGrid,GW,GH);gl.uniform2i(us.uSlot,SW,SH);gl.uniform1f(us.uH,el.height);
+      gl.uniform1f(us.uSize,Math.max(SW,SH));gl.uniform1i(us.uDot,R.slotOf('.'));gl.uniform2f(us.uView,el.width,el.height);
+      gl.enable(gl.BLEND);gl.drawArrays(gl.POINTS,0,R.starN);gl.disable(gl.BLEND);
+      gl.bindVertexArray(null);
     },
   };
   el.addEventListener('webglcontextlost',e=>e.preventDefault());   // drawn in 2D until it comes back
@@ -437,14 +505,30 @@ function clearDist(si){
   return 0.5+r/(2*v.dist*buildCam([0,0,1],[0,0,0],v.fov).tanH)+0.04;
 }
 // where a slide is now: the stop the camera belongs to and its offset
-function slideAt(){
+function slideProgress(){
   const r=slide.ramp,v=1/(1-r),t=navT;            // accelerate, cruise, decelerate
-  let p=slide.D*(t<r?v*t*t/(2*r):t>1-r?1-v*(1-t)*(1-t)/(2*r):v*(t-r/2));
+  return slide.D*(t<r?v*t*t/(2*r):t>1-r?1-v*(1-t)*(1-t)/(2*r):v*(t-r/2));
+}
+function slideAt(){
+  let p=slideProgress();
   for(const g of slide.segs){
     const d=Math.abs(g.b-g.a);
     if(p<=d||g===slide.segs.at(-1))return{si:g.si,off:g.a+Math.sign(g.b-g.a)*Math.min(p,d),yaw:g.yaw,pitch:g.pitch};
     p-=d;
   }
+}
+// the skies to draw: within SKY_FADE screen heights of a hand-over between two stops, both of
+// their skies, crossfading; otherwise just the current stop's
+const SKY_FADE=0.35;
+function slideSky(){
+  const p=slideProgress(),segs=slide.segs;
+  let at=0;
+  for(let j=0;j<segs.length-1;j++){
+    at+=Math.abs(segs[j].b-segs[j].a);
+    const t=(p-at)/SKY_FADE;
+    if(t>-1&&t<1){const w=smoother((t+1)/2);return[[segs[j],1-w],[segs[j+1],w]];}
+  }
+  return[[slideAt(),1]];
 }
 // a stop's pose moved along its camera's up axis by off screen heights
 function slidPose(c){
@@ -1343,11 +1427,19 @@ function frame(now){
   const pxPerUnit=(GW*CW*0.5)/cam.tanW;
   buildRays(cam);
 
-  // stars
-  for(const s of STARS){
-    const proj=projectPt([camPos[0]+s[0]*1e4,camPos[1]+s[1]*1e4,camPos[2]+s[2]*1e4],cam);if(!proj)continue;
-    const gx=proj[0],gy=proj[1];
-    if(gx>=0&&gx<GW&&gy>=0&&gy<GH){const b=Math.floor(50+s[3]*110);grid[gy*GW+gx]={ch:'.',r:b,g:b,b:b};}
+  // stars: their own layer at exact pixels (see Renderer). Between two stops of a slide the
+  // two skies crossfade in place, so the background never jumps or moves.
+  Renderer.starN=0;
+  const pxW=GW*CW*DPR,pxH=GH*CH*DPR,skies=SNAP_NAV&&mode==='tour'&&navT<1&&slide?slideSky():[[null,1]];
+  for(const[stop,w]of skies){
+    if(w<0.01)continue;
+    const sc=stop?(P=>buildCam(P.pos,P.tgt,P.fov))(stopPose(stop.si,stop.yaw,stop.pitch)):cam;
+    for(const s of STARS){
+      const fz=s[0]*sc.fwd[0]+s[1]*sc.fwd[1]+s[2]*sc.fwd[2];if(fz<=0)continue;
+      const x=((s[0]*sc.rgt[0]+s[1]*sc.rgt[1]+s[2]*sc.rgt[2])/(fz*sc.tanW)*0.5+0.5)*pxW;
+      const y=(0.5-(s[0]*sc.up[0]+s[1]*sc.up[1]+s[2]*sc.up[2])/(fz*sc.tanH)*0.5)*pxH;
+      if(x>=0&&x<pxW&&y>=0&&y<pxH)Renderer.addStar(x,y,Math.floor(50+s[3]*110),w);
+    }
   }
 
   // per-body terms that are constant across the frame
@@ -1739,6 +1831,7 @@ function frame(now){
       u=cell.fill||[cell.r,cell.g,cell.b];
     }
     if(f>=0.004){fB[o]=u[0]*f|0;fB[o+1]=u[1]*f|0;fB[o+2]=u[2]*f|0;fB[o+3]=255;}
+    else{fB[o]=fB[o+1]=fB[o+2]=0;fB[o+3]=1;}         // no fill, but covered: stars stay hidden behind it
     if(cell.ch!==' '){
       const k=occ[idx]===1?1+(GLYPH_GAIN-1)*Math.max(0,fillK[idx]):1;
       gB[o]=Math.min(255,cell.r*k)|0;gB[o+1]=Math.min(255,cell.g*k)|0;gB[o+2]=Math.min(255,cell.b*k)|0;gB[o+3]=Renderer.slotOf(cell.ch);
