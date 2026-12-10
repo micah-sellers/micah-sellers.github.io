@@ -129,26 +129,3 @@
   document.fonts?.ready.then(remeasure);
   document.addEventListener("visibilitychange", kick);
 })();
-
-/* The empty margin left of the text is a way back to the index: a tall, thin, faint triangle
-   points left from it, and hovering anywhere in the margin grows it in a few steps (the
-   stepping is a CSS transition). A click anywhere in the margin goes back. */
-(() => {
-  const main = document.querySelector("main");
-  const GROW = 1.3, GAP = 24;                            // hover scale (match project.css); px kept clear of the text
-  const a = document.createElement("a");
-  a.className = "gutter"; a.href = "../"; a.tabIndex = -1; a.setAttribute("aria-hidden", "true");
-  a.innerHTML = '<svg viewBox="0 0 10 60" preserveAspectRatio="none"><polygon points="10,0 0,30 10,60"/></svg>';
-  document.body.appendChild(a);
-
-  function size() {                                      // the margin runs from the screen edge to the text
-    const edge = main.getBoundingClientRect().left + parseFloat(getComputedStyle(main).paddingLeft);
-    a.style.width = edge + "px";
-    a.hidden = false;
-    const r = a.firstChild.getBoundingClientRect();
-    a.hidden = r.left + r.width * GROW > edge - GAP;     // no room beside the text: the footer link is the way back
-  }
-  addEventListener("resize", size);
-  document.fonts?.ready.then(size);
-  size();
-})();

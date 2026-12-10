@@ -38,9 +38,3 @@ footer{margin-top:auto;display:flex;flex-wrap:wrap;gap:0 3ch}
 footer a{color:var(--dim);transition:color .15s}
 footer a:hover{color:var(--ink)}
 
-/* the left margin doubles as a back link; project.js sizes it and adds the triangle */
-.gutter{position:fixed;left:0;top:0;bottom:0;z-index:2;cursor:pointer}
-.gutter svg{--h:min(30vh,240px);position:absolute;top:50%;left:clamp(16px,3vw,48px);
-  height:var(--h);width:calc(var(--h) * .16);transform:translateY(-50%);transform-origin:left center;
-  fill:color-mix(in oklab,var(--faint) 55%,var(--paper));transition:transform .24s steps(4),fill .2s;pointer-events:none}
-.gutter:hover svg{transform:translateY(-50%) scale(1.3);fill:var(--faint)}
