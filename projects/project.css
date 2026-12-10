@@ -38,3 +38,22 @@ footer{margin-top:auto;display:flex;flex-wrap:wrap;gap:0 3ch}
 footer a{color:var(--dim);transition:color .15s}
 footer a:hover{color:var(--ink)}
 
+/* "next" line under the article */
+.next{color:var(--dim);transition:color .15s;align-self:flex-start}
+.next:hover{color:var(--ink)}
+
+/* the left margin doubles as a back link (project.js sizes it): hovering washes the whole strip */
+.gutter{position:fixed;left:0;top:0;bottom:0;z-index:2;cursor:pointer}
+.gutter::before{content:"";position:absolute;inset:0;opacity:0;transition:opacity .2s;
+  background:linear-gradient(to right,color-mix(in oklab,var(--faint) 45%,var(--paper)),transparent)}
+.gutter:hover::before{opacity:1}
+
+/* projects sit right of the index: arriving at one, the page you left slides off left
+   (index.html has the other direction) */
+@media (prefers-reduced-motion:no-preference){
+  @view-transition{navigation:auto}
+  ::view-transition-old(root){animation:.32s ease-in both vt-out;--vt-dx:-6vw}
+  ::view-transition-new(root){animation:.32s ease-out both vt-in;--vt-dx:6vw}
+}
+@keyframes vt-out{to{opacity:0;transform:translateX(var(--vt-dx))}}
+@keyframes vt-in{from{opacity:0;transform:translateX(var(--vt-dx))}}

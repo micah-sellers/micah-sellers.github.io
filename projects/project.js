@@ -8,7 +8,7 @@
   const REDUCED = matchMedia("(prefers-reduced-motion: reduce)").matches;
   const MIX = [6, 22, 42, 66, 100];                      // % of --faint per step, nearest text first
   const REACH = 4;                                       // cells from text until full strength
-  const TEXT = "h1, article h2, .lead, section h3, section p, footer a";
+  const TEXT = "h1, article h2, .lead, section h3, section p, .next, footer a";
   const GIB = "!@#$%^&*=+[]{}|;:<>?/~";
   const hash = (a, b) => { let h = Math.imul(a, 374761393) ^ Math.imul(b, 668265263); h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
 
@@ -128,4 +128,20 @@
   addEventListener("resize", remeasure);
   document.fonts?.ready.then(remeasure);
   document.addEventListener("visibilitychange", kick);
+})();
+
+/* The empty margin left of the text is a link back to the index; the footer's "back" covers
+   keyboards and screens too narrow to have a margin. */
+(() => {
+  const main = document.querySelector("main");
+  const a = Object.assign(document.createElement("a"), { className: "gutter", href: "../", tabIndex: -1 });
+  a.setAttribute("aria-hidden", "true");
+  document.body.appendChild(a);
+  function size() {                                      // from the screen edge to where the text starts
+    const edge = main.getBoundingClientRect().left + parseFloat(getComputedStyle(main).paddingLeft);
+    a.style.width = edge + "px";
+    a.hidden = edge < 64;
+  }
+  addEventListener("resize", size);
+  size();
 })();

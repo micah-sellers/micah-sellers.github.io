@@ -108,6 +108,15 @@ footer a:hover{color:var(--ink)}
   .work a.on span{color:var(--dim)}
 }
 @media (prefers-reduced-motion:reduce){.orrery{animation:none;transition:none}}
+/* index sits left of the project pages: arriving here, the page you left slides off right
+   (project.css has the other direction) */
+@media (prefers-reduced-motion:no-preference){
+  @view-transition{navigation:auto}
+  ::view-transition-old(root){animation:.32s ease-in both vt-out;--vt-dx:6vw}
+  ::view-transition-new(root){animation:.32s ease-out both vt-in;--vt-dx:-6vw}
+}
+@keyframes vt-out{to{opacity:0;transform:translateX(var(--vt-dx))}}
+@keyframes vt-in{from{opacity:0;transform:translateX(var(--vt-dx))}}
 </style>
 </head>
 <body>
