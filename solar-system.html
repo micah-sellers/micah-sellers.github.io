@@ -353,17 +353,18 @@ const Camera={
     flyAccel:3.0,    // 1/s, how fast fly velocity follows the keys
     flyLook:0.0022,  // rad per pixel of mouse travel
   },
-  build(){return buildCam(this.pos,this.tgt,this.fov);}
+  up:null,                       // set only while a slide tilts the camera past where world-up works
+  build(){return buildCam(this.pos,this.tgt,this.fov,this.up);}
 };
 
-// SNAP_NAV: stops are stacked like a page. Scrolling down slides the current one up off the
-// screen while the next rises from the bottom (scrolling up does the reverse), in one eased
-// motion, instead of flying there. Set to false, or open the page with ?nav=glide, to get the
-// original flights back.
+// SNAP_NAV: stops are stacked like a page. Scrolling down tilts the view so the current stop, stars
+// and all, scrolls up off the screen while the next rises from the bottom (scrolling up does the
+// reverse); a jump of several stops scrolls every stop in between past on the way. Set to false,
+// or open the page with ?nav=glide, to get the original flights back.
 const SNAP_NAV=new URLSearchParams(location.search).get('nav')!=='glide';
-// The slide moves the camera along its own up axis, measured in screen heights of the stop it
-// belongs to. A move runs from the stop being left (from, its offset o0 out to oExit) and then
-// on the stop being reached (from offset sIn back to 0). yaw/pitch keep the left stop's drag-orbit.
+// A slide is a chain of segments, one per stop it shows: {si, a, b, yaw, pitch} tilts stop si's
+// camera from angle a to b (radians, positive tilts up so the scene moves down). The first keeps
+// the drag-orbit of the stop being left; D is the total angle, run through one eased curve.
 let slide=null;
 
 let mode='tour';                 // 'tour' | 'fly'
@@ -396,11 +397,18 @@ function goTo(si){
   const tgt=wasFly?add(Camera.pos,mul(norm(sub(Camera.tgt,Camera.pos)),1e4)):[...Camera.tgt];
   if(SNAP_NAV){
     // a step taken mid-slide carries on from wherever the screen is, so it never jumps
-    const dir=Math.sign(si-navToI)||1,cur=wasFly?null:navT<1&&slide?slideAt():{si:navToI,off:0,yaw:orbitYawRel,pitch:orbitPitchRel};
-    const from=cur?cur.si:-1,o0=cur?cur.off:0,oExit=cur?-dir*clearDist(from):0,sIn=dir*clearDist(si);
-    slide={from,o0,oExit,sIn,yaw:cur?cur.yaw:0,pitch:cur?cur.pitch:0,dOut:Math.abs(oExit-o0)};
-    slide.D=slide.dOut+Math.abs(sIn);
-    navFromI=wasFly?-1:navToI;navToI=si;navT=0;navDur=clamp(0.35+0.3*slide.D,0.5,1.1);
+    const cur=wasFly?null:navT<1&&slide?slideAt():{si:navToI,ang:0,yaw:orbitYawRel,pitch:orbitPitchRel};
+    const segs=[];
+    if(cur&&cur.si===si)segs.push({...cur,a:cur.ang,b:0});
+    else{
+      const dir=Math.sign(si-(cur?cur.si:navToI))||1;
+      if(cur)segs.push({...cur,a:cur.ang,b:-dir*clearAng(cur.si)});
+      if(cur)for(let k=cur.si+dir;k!==si;k+=dir)segs.push({si:k,a:dir*clearAng(k),b:-dir*clearAng(k),yaw:0,pitch:0});
+      segs.push({si,a:dir*clearAng(si),b:0,yaw:0,pitch:0});
+    }
+    slide={segs,D:segs.reduce((t,g)=>t+Math.abs(g.b-g.a),0)};
+    navFromI=wasFly?-1:navToI;navToI=si;navT=0;navDur=Math.min(2.8,0.45+0.22*slide.D);
+    slide.ramp=Math.min(0.5,0.35/navDur);           // ease in and out over ~0.35 s; steady speed past the stops between
     orbitYawRel=0;orbitPitchRel=0;
     if(wasFly){mode='tour';if(document.pointerLockElement===cvs)document.exitPointerLock();}
     return;
@@ -421,31 +429,37 @@ function goTo(si){
   navPolarD=wrapPi(Math.atan2(B.pos[2],B.pos[0])-Math.atan2(A[2],A[0]));
 }
 
-// screen heights a stop's subject travels from the centre to be fully off screen
-function clearDist(si){
-  if(si<=0)return 1;                                    // the overview: a whole screen
-  const b=BODIES[si-1],v=STOP_VIEW[si],r=b.sun?b.r*1.35:b.hasRing?b.ringR2:b.r;   // corona and rings count
-  return 0.5+r/(2*v.dist*buildCam([0,0,1],[0,0,0],v.fov).tanH)+0.04;
+// how far a stop's camera tilts before its subject has fully left the screen (radians)
+function clearAng(si){
+  const v=si>0?STOP_VIEW[si]:OVERVIEW,half=Math.atan(buildCam([0,0,1],[0,0,0],v.fov).tanH);
+  if(si===0)return 2*half;                              // the overview: a whole screen
+  const b=BODIES[si-1],r=b.sun?b.r*1.35:b.hasRing?b.ringR2:b.r;   // corona and rings count
+  return half+Math.asin(Math.min(1,r/v.dist))+0.05;
 }
-// where a slide is now: which stop the camera belongs to and its offset in that stop's screen heights
+// where a slide is now: the stop the camera belongs to and its tilt
 function slideAt(){
-  const S=slide,p=smoother(navT)*S.D;
-  if(p<S.dOut)return{si:S.from,off:S.o0+Math.sign(S.oExit-S.o0)*p,yaw:S.yaw,pitch:S.pitch};
-  return{si:navToI,off:S.sIn-Math.sign(S.sIn)*(p-S.dOut),yaw:0,pitch:0};
+  const r=slide.ramp,v=1/(1-r),t=navT;            // accelerate, cruise, decelerate
+  let p=slide.D*(t<r?v*t*t/(2*r):t>1-r?1-v*(1-t)*(1-t)/(2*r):v*(t-r/2));
+  for(const g of slide.segs){
+    const d=Math.abs(g.b-g.a);
+    if(p<=d||g===slide.segs.at(-1))return{si:g.si,ang:g.a+Math.sign(g.b-g.a)*Math.min(p,d),yaw:g.yaw,pitch:g.pitch};
+    p-=d;
+  }
 }
-// a stop's pose moved along its camera's up axis by off screen heights (positive moves the scene down)
+// a stop's pose tilted about its camera's right axis; carries its own up so it never flips
 function slidPose(c){
-  const P=stopPose(c.si,c.yaw,c.pitch),cam=buildCam(P.pos,P.tgt,P.fov);
-  const k=c.off*2*len(sub(P.tgt,P.pos))*cam.tanH;
-  return{pos:add(P.pos,mul(cam.up,k)),tgt:add(P.tgt,mul(cam.up,k)),fov:P.fov};
+  const P=stopPose(c.si,c.yaw,c.pitch),cam=buildCam(P.pos,P.tgt,P.fov),co=Math.cos(c.ang),sn=Math.sin(c.ang);
+  const fwd=add(mul(cam.fwd,co),mul(cam.up,sn)),up=sub(mul(cam.up,co),mul(cam.fwd,sn));
+  return{pos:P.pos,tgt:add(P.pos,mul(fwd,len(sub(P.tgt,P.pos)))),fov:P.fov,up};
 }
 
 function updateTour(dt){
   if(navT<1)navT=Math.min(1,navT+dt/navDur);
   const B=stopPose(navToI);
+  Camera.up=null;
   if(navT>=1){Camera.pos=B.pos;Camera.tgt=B.tgt;Camera.fov=B.fov;inPlanetStop=navToI>=1;return;}
   inPlanetStop=false;
-  if(SNAP_NAV){const P=slidPose(slideAt());Camera.pos=P.pos;Camera.tgt=P.tgt;Camera.fov=P.fov;return;}
+  if(SNAP_NAV){const P=slidPose(slideAt());Camera.pos=P.pos;Camera.tgt=P.tgt;Camera.fov=P.fov;Camera.up=P.up;return;}
   const A=navFrom,R=Camera.rates;
   const e=navMid?easeOut(navT):smoother(navT);
   let pos;
@@ -473,7 +487,7 @@ const fly={yaw:0,pitch:0,vel:[0,0,0]};
 function enterFly(){
   const f=norm(sub(Camera.tgt,Camera.pos));
   fly.yaw=Math.atan2(f[0],f[2]);fly.pitch=clamp(Math.asin(clamp(f[1],-1,1)),-1.35,1.35);
-  fly.vel=[0,0,0];mode='fly';inPlanetStop=false;navT=1;
+  fly.vel=[0,0,0];mode='fly';inPlanetStop=false;navT=1;Camera.up=null;
   if(cvs.requestPointerLock){try{const p=cvs.requestPointerLock();if(p&&p.catch)p.catch(()=>{});}catch(e){}}
 }
 function exitFly(){
@@ -692,9 +706,9 @@ cvs.addEventListener('click',e=>{
 });
 
 // --- camera math ---
-function buildCam(pos,tgt,fovDeg){
+function buildCam(pos,tgt,fovDeg,upHint=null){
   const fwd=norm(sub(tgt,pos));
-  const wUp=Math.abs(dot(fwd,[0,1,0]))>0.98?[0,0,-1]:[0,1,0];
+  const wUp=upHint||(Math.abs(dot(fwd,[0,1,0]))>0.98?[0,0,-1]:[0,1,0]);
   const rgt=norm(cross(fwd,wUp));
   const up=cross(rgt,fwd);
   const fov=fovDeg*Math.PI/180;
@@ -1308,7 +1322,9 @@ function frame(now){
       if(p>prox){prox=p;infoI=i+1;}
     }
   }else if(navT>=1){infoI=currentI=navToI;prox=1;}
-  else{
+  else if(SNAP_NAV){                    // the legend and info follow whichever stop is scrolling past
+    const c=slideAt();infoI=currentI=c.si;prox=clamp(1-Math.abs(c.ang)/(0.5*clearAng(c.si)),0,1);
+  }else{
     currentI=navT<0.5?navFromI:navToI;
     if(navT<0.25){infoI=navFromI;prox=1-navT/0.25;}
     else{infoI=navToI;prox=clamp((navT-0.62)/0.38,0,1);}
