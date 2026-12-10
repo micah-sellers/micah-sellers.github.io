@@ -1937,13 +1937,7 @@ function frame(now){
     ctx.fillStyle=`rgba(80,90,130,${a})`;
     ctx.fillText(locked?'wasd move   mouse look   e/q up/down   shift boost   esc free cursor   f land'
                        :'wasd move   click to capture mouse (or drag to look)   e/q up/down   shift boost   f land',CW,H-CH*2);
-  }else{
-    hintT=0;
-    if(globT<6){
-      const a=clamp(1-(globT-4),0,1);
-      if(a>0&&!(narrow&&titleA>0.1)){ctx.fillStyle=`rgba(80,90,130,${a*0.7})`;ctx.fillText(TOUCH?'swipe up or down to travel':'scroll to navigate   f to fly',CW,H-CH*2);}
-    }
-  }
+  }else hintT=0;
 
   // --- title card (overview position only) ---
   const wantTitle=mode==='tour'&&navToI===0&&navT>0.55?1:0;
