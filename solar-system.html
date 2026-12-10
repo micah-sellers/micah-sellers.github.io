@@ -356,12 +356,15 @@ const Camera={
   build(){return buildCam(this.pos,this.tgt,this.fov);}
 };
 
-// SNAP_NAV: each scroll step cuts to the next stop (a quick fade out, then the stop eases in from a
-// little farther back) instead of flying there. Set to false, or open the page with ?nav=glide, to
-// get the original flights back.
+// SNAP_NAV: stops are stacked like a page. Scrolling down slides the current one up off the
+// screen while the next rises from the bottom (scrolling up does the reverse), in one eased
+// motion, instead of flying there. Set to false, or open the page with ?nav=glide, to get the
+// original flights back.
 const SNAP_NAV=new URLSearchParams(location.search).get('nav')!=='glide';
-const SNAP={dur:0.7,out:0.35,pull:0.35};  // seconds; share of it spent fading out; how far back the stop starts
-let snapFade=0;                  // 0..1 black over the scene during a cut
+// The slide moves the camera along its own up axis, measured in screen heights of the stop it
+// belongs to. A move runs from the stop being left (from, its offset o0 out to oExit) and then
+// on the stop being reached (from offset sIn back to 0). yaw/pitch keep the left stop's drag-orbit.
+let slide=null;
 
 let mode='tour';                 // 'tour' | 'fly'
 let navToI=0,navFromI=0,navT=1,navDur=1,navMid=false,navPolar=false,navPolarD=0;
@@ -373,14 +376,14 @@ const easeOut=t=>1-(1-t)*(1-t)*(1-t);
 const wrapPi=a=>{while(a>Math.PI)a-=2*Math.PI;while(a<-Math.PI)a+=2*Math.PI;return a;};
 
 // Exact camera pose for a stop, in the stop's own (moving) frame.
-function stopPose(si){
+function stopPose(si,yawRel=orbitYawRel,pitchRel=orbitPitchRel){
   if(si===0)return{pos:[...OVERVIEW.pos],tgt:[...OVERVIEW.tgt],fov:OVERVIEW.fov};
   const p=bodyPos[si-1],v=STOP_VIEW[si];
   const bd=si===1?SUN_DIR:stopCamDir(p,v.up);
   // drag-orbit angles are stored relative to the sun-facing default, so the
   // lit side stays where you left it while the planet moves along its orbit
-  const yaw=Math.atan2(bd[0],bd[2])+orbitYawRel;
-  const pitch=clamp(Math.asin(clamp(bd[1],-1,1))+orbitPitchRel,-1.3,1.3);
+  const yaw=Math.atan2(bd[0],bd[2])+yawRel;
+  const pitch=clamp(Math.asin(clamp(bd[1],-1,1))+pitchRel,-1.3,1.3);
   const od=[Math.sin(yaw)*Math.cos(pitch),Math.sin(pitch),Math.cos(yaw)*Math.cos(pitch)];
   return{pos:add(p,mul(od,v.dist)),tgt:[...p],fov:v.fov};
 }
@@ -392,11 +395,12 @@ function goTo(si){
   // a far look-point keeps the departure view direction steady when leaving free flight
   const tgt=wasFly?add(Camera.pos,mul(norm(sub(Camera.tgt,Camera.pos)),1e4)):[...Camera.tgt];
   if(SNAP_NAV){
-    // a new step during a cut picks up from however dark the screen already is, so it never flickers
-    const midCut=navT<1&&mode==='tour';
-    navFrom={pos:[...Camera.pos],tgt,fov:Camera.fov};
-    navFromI=wasFly?-1:navToI;navToI=si;navMid=false;navPolar=false;
-    navT=midCut?snapFade*SNAP.out:0;navDur=SNAP.dur;
+    // a step taken mid-slide carries on from wherever the screen is, so it never jumps
+    const dir=Math.sign(si-navToI)||1,cur=wasFly?null:navT<1&&slide?slideAt():{si:navToI,off:0,yaw:orbitYawRel,pitch:orbitPitchRel};
+    const from=cur?cur.si:-1,o0=cur?cur.off:0,oExit=cur?-dir*clearDist(from):0,sIn=dir*clearDist(si);
+    slide={from,o0,oExit,sIn,yaw:cur?cur.yaw:0,pitch:cur?cur.pitch:0,dOut:Math.abs(oExit-o0)};
+    slide.D=slide.dOut+Math.abs(sIn);
+    navFromI=wasFly?-1:navToI;navToI=si;navT=0;navDur=clamp(0.35+0.3*slide.D,0.5,1.1);
     orbitYawRel=0;orbitPitchRel=0;
     if(wasFly){mode='tour';if(document.pointerLockElement===cvs)document.exitPointerLock();}
     return;
@@ -417,19 +421,31 @@ function goTo(si){
   navPolarD=wrapPi(Math.atan2(B.pos[2],B.pos[0])-Math.atan2(A[2],A[0]));
 }
 
+// screen heights a stop's subject travels from the centre to be fully off screen
+function clearDist(si){
+  if(si<=0)return 1;                                    // the overview: a whole screen
+  const b=BODIES[si-1],v=STOP_VIEW[si],r=b.sun?b.r*1.35:b.hasRing?b.ringR2:b.r;   // corona and rings count
+  return 0.5+r/(2*v.dist*buildCam([0,0,1],[0,0,0],v.fov).tanH)+0.04;
+}
+// where a slide is now: which stop the camera belongs to and its offset in that stop's screen heights
+function slideAt(){
+  const S=slide,p=smoother(navT)*S.D;
+  if(p<S.dOut)return{si:S.from,off:S.o0+Math.sign(S.oExit-S.o0)*p,yaw:S.yaw,pitch:S.pitch};
+  return{si:navToI,off:S.sIn-Math.sign(S.sIn)*(p-S.dOut),yaw:0,pitch:0};
+}
+// a stop's pose moved along its camera's up axis by off screen heights (positive moves the scene down)
+function slidPose(c){
+  const P=stopPose(c.si,c.yaw,c.pitch),cam=buildCam(P.pos,P.tgt,P.fov);
+  const k=c.off*2*len(sub(P.tgt,P.pos))*cam.tanH;
+  return{pos:add(P.pos,mul(cam.up,k)),tgt:add(P.tgt,mul(cam.up,k)),fov:P.fov};
+}
+
 function updateTour(dt){
   if(navT<1)navT=Math.min(1,navT+dt/navDur);
   const B=stopPose(navToI);
-  snapFade=0;
   if(navT>=1){Camera.pos=B.pos;Camera.tgt=B.tgt;Camera.fov=B.fov;inPlanetStop=navToI>=1;return;}
   inPlanetStop=false;
-  if(SNAP_NAV){                                        // fade out where we are, then ease in to the stop
-    if(navT<SNAP.out){snapFade=navT/SNAP.out;Camera.pos=navFrom.pos;Camera.tgt=navFrom.tgt;Camera.fov=navFrom.fov;return;}
-    const e=easeOut((navT-SNAP.out)/(1-SNAP.out));
-    snapFade=1-e;
-    Camera.pos=add(B.tgt,mul(sub(B.pos,B.tgt),1+SNAP.pull*(1-e)));Camera.tgt=B.tgt;Camera.fov=B.fov;
-    return;
-  }
+  if(SNAP_NAV){const P=slidPose(slideAt());Camera.pos=P.pos;Camera.tgt=P.tgt;Camera.fov=P.fov;return;}
   const A=navFrom,R=Camera.rates;
   const e=navMid?easeOut(navT):smoother(navT);
   let pos;
@@ -631,7 +647,7 @@ function drawHud(currentI,hot){
       ctx.textBaseline='top';
     }
   }
-  if(mode==='fly'||(navT<1&&!SNAP_NAV)){                                                 // where the camera is (a cut has no in-between to show)
+  if(mode==='fly'||(navT<1&&!SNAP_NAV)){                                                 // where the camera is (a slide has no in-between to show)
     const y=mode==='tour'&&navToI===0?lerp(lgCamY(),lgY(0),smoother(navT)):mode==='tour'&&navFromI===0?lerp(lgY(0),lgCamY(),smoother(navT)):lgCamY();
     ctx.fillStyle='rgb(255,255,255)';ctx.beginPath();ctx.moveTo(LG_X-13,y-3);ctx.lineTo(LG_X-8,y);ctx.lineTo(LG_X-13,y+3);ctx.fill();
   }
@@ -1730,8 +1746,6 @@ function frame(now){
       break;
     }
   }
-
-  if(snapFade>0){ctx.fillStyle=`rgba(0,0,0,${snapFade})`;ctx.fillRect(0,0,W,H);}   // the cut; the HUD stays on top of it
 
   // --- HUD ---
   const locked=document.pointerLockElement===cvs;
