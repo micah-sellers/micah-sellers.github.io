@@ -758,7 +758,7 @@ function drawHud(currentI,hot){
     ctx.fillStyle='rgb(255,255,255)';ctx.beginPath();ctx.moveTo(LG_X-13,y-3);ctx.lineTo(LG_X-8,y);ctx.lineTo(LG_X-13,y+3);ctx.fill();
   }
   ctx.font=`13px 'Courier New',monospace`;
-  ctx.fillStyle=hot==='fly'?'rgb(255,255,255)':dim(mode==='fly'?1:0.5);
+  ctx.fillStyle=hot==='fly'?'rgb(255,255,255)':dim(1);
   if(!TOUCH)ctx.fillText(mode==='fly'?'[f] land':'[f] fly',LG_X-7,FLY_Y);
   ctx.font=`${CH}px 'Courier New',monospace`;
   // back to the portfolio: a real button, always on
