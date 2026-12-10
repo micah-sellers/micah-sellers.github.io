@@ -193,7 +193,7 @@ const Renderer=(()=>{
     },
     resize(){
       R.glyph=new Uint8Array(GW*GH*4);R.fill=new Uint8Array(GW*GH*4);
-      el.width=cvs.width;el.height=cvs.height;el.style.width=W+'px';el.style.height=H+'px';
+      el.width=Math.floor(W*DPR);el.height=Math.floor(H*DPR);el.style.width=W+'px';el.style.height=H+'px';
       PAD=Math.ceil(2*DPR);SW=Math.ceil(CW*DPR)+2*PAD;SH=Math.ceil(CH*DPR)+2*PAD;
       atlas.width=SW*COLS*4;atlas.height=SH*COLS*2;
       actx.font=FONT;actx.textBaseline='top';
@@ -230,11 +230,13 @@ const Renderer=(()=>{
 })();
 
 function resize(){
-  DPR=Math.min(window.devicePixelRatio||1,2);
+  // the scene is capped at 2x for speed; the overlay (legend, buttons, text) gets the screen's
+  // full density, or it looks soft on 3x phones
+  const dpr=window.devicePixelRatio||1;DPR=Math.min(dpr,2);const UI=Math.min(dpr,3);
   W=innerWidth;H=innerHeight;
-  cvs.width=Math.floor(W*DPR);cvs.height=Math.floor(H*DPR);
+  cvs.width=Math.floor(W*UI);cvs.height=Math.floor(H*UI);
   cvs.style.width=W+'px';cvs.style.height=H+'px';
-  ctx.setTransform(DPR,0,0,DPR,0,0);
+  ctx.setTransform(UI,0,0,UI,0,0);
   GW=Math.floor(W/CW);GH=Math.floor(H/CH);
   rays=new Float32Array(GW*GH*3);
   Renderer.resize();
