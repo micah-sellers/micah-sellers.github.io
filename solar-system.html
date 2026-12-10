@@ -1456,7 +1456,9 @@ function frame(now){
   {
     const pxW=GW*CW*DPR,pxH=GH*CH*DPR,heads=[];
     const grey=s=>Math.floor(50+s[3]*110);
+    let dim=1;                                          // dips while the stars are in flight
     const put=(x,y,g,w,head)=>{
+      w*=dim;
       if(w<=0.01||x<0||x>=pxW||y<0||y>=pxH)return;
       Renderer.addStar(x,y,g,w);if(head)heads.push([x,y,g,w]);
     };
@@ -1472,7 +1474,8 @@ function frame(now){
     }else starFlight=null;
     if(!starFlight)for(const s of STARS){const q=starPx(cam,s,pxW,pxH);if(q)put(q[0],q[1],grey(s),1,true);}
     else{
-      const F=starFlight,B=stopCam(F.to),u=F.u,TRAIL=12,LAG=0.014;
+      const F=starFlight,B=stopCam(F.to),u=F.u,TRAIL=12,LAG=0.014,DIM=0.55;
+      dim=1-DIM*Math.sin(Math.PI*u);                    // down to 45% halfway, back to full as they settle
       const at=(d,v)=>smoother(clamp((v-0.3*d)/0.7,0,1));   // staggered departures
       for(const[h,j]of F.pairs){
         const sb=STARS[j],b=starPx(B,sb,pxW,pxH);if(!b)continue;
