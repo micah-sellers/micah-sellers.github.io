@@ -130,38 +130,24 @@
   document.addEventListener("visibilitychange", kick);
 })();
 
-/* The empty margin left of the text is a way back to the index. A large, faint ASCII arrow
-   sits in it, set off from the text and centred on the screen; hovering the margin grows it
-   one character at a time and darkens it a step, and a click anywhere in the margin goes back. */
+/* The empty margin left of the text is a way back to the index: a tall, thin, faint triangle
+   points left from it, and hovering anywhere in the margin grows it in a few steps (the
+   stepping is a CSS transition). A click anywhere in the margin goes back. */
 (() => {
   const main = document.querySelector("main");
-  const STEP = 45;                                       // ms per character
-  const REST = 3, MAX = 7;                               // arrow length at rest and on hover, in characters
-  const a = document.createElement("a"), tip = document.createElement("span");
+  const GROW = 1.3, GAP = 24;                            // hover scale (match project.css); px kept clear of the text
+  const a = document.createElement("a");
   a.className = "gutter"; a.href = "../"; a.tabIndex = -1; a.setAttribute("aria-hidden", "true");
-  a.appendChild(tip); document.body.appendChild(a);
-
-  let len = 0, want = 0, timer = 0, room = 0, over = false;
-  const draw = () => { tip.textContent = "<" + "-".repeat(len - 1); };
-  const step = () => {
-    len += Math.sign(want - len); draw();
-    timer = len === want ? 0 : setTimeout(step, STEP);
-  };
-  const aim = () => {
-    want = Math.min(room, over ? MAX : REST);
-    if (!timer && len !== want) timer = setTimeout(step, len < want ? 0 : STEP);
-  };
+  a.innerHTML = '<svg viewBox="0 0 10 60" preserveAspectRatio="none"><polygon points="10,0 0,30 10,60"/></svg>';
+  document.body.appendChild(a);
 
   function size() {                                      // the margin runs from the screen edge to the text
     const edge = main.getBoundingClientRect().left + parseFloat(getComputedStyle(main).paddingLeft);
-    const cs = getComputedStyle(tip), ch = parseFloat(cs.fontSize) * .6;   // IBM Plex Mono advance
     a.style.width = edge + "px";
-    room = Math.floor((edge - parseFloat(cs.right)) / ch) - 1;   // keep a character clear of the screen edge
-    a.hidden = room < REST;
-    if (!len) { len = want = Math.min(room, REST); draw(); } else aim();
+    a.hidden = false;
+    const r = a.firstChild.getBoundingClientRect();
+    a.hidden = r.left + r.width * GROW > edge - GAP;     // no room beside the text: the footer link is the way back
   }
-  a.addEventListener("pointerenter", () => { over = true; aim(); });
-  a.addEventListener("pointerleave", () => { over = false; aim(); });
   addEventListener("resize", size);
   document.fonts?.ready.then(size);
   size();
