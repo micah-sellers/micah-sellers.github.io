@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>robot control · Micah Sellers</title>
+<link rel="icon" type="image/png" sizes="32x32" href="../icons/favicon-32.png">
+<link rel="icon" type="image/png" sizes="512x512" href="../icons/favicon-512.png">
+<link rel="apple-touch-icon" sizes="180x180" href="../icons/apple-touch-icon.png">
+<meta name="description" content="Revived an unused FANUC robot for metal 3D printing and wrote software to dynamically correct layer height mid print.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<script defer src="https://cloud.umami.is/script.js" data-website-id="1aeccdb0-679f-4dd8-a84f-d0da7af9dc44"></script>
+<script defer src="../prefetch.js"></script>
+<link rel="preload" href="../models/robot.json" as="fetch" crossorigin>
+<script>
+// same clock theme as index.html: dark from 8 pm to 7 am local
+let themeTimer = 0;
+function theme() {
+  const d = new Date(), h = d.getHours();
+  document.documentElement.dataset.theme = h >= 20 || h < 7 ? "dark" : "light";
+  const next = new Date(d); next.setMinutes(0, 0, 0);
+  next.setHours(h < 7 ? 7 : h < 20 ? 20 : 31);
+  clearTimeout(themeTimer); themeTimer = setTimeout(theme, next - d + 500);
+}
+theme();
+addEventListener("pageshow", (e) => { if (e.persisted) theme(); });
+</script>
+<link rel="stylesheet" href="project.css">
+</head>
+<body data-frames="../models/robot.json">
+<div class="bg" id="bg" aria-hidden="true"></div>
+<main>
+  <header>
+    <a href="../"><h1>Micah Sellers</h1></a>
+  </header>
+
+  <article>
+    <div>
+      <h2>robot control <span>summer 2026</span></h2>
+      <p class="lead">Revived an unused FANUC robot for metal 3D printing and wrote software to dynamically correct layer height mid print.</p>
+    </div>
+
+    <section>
+      <p>Coming into this project I had an open ended mandate: to return an old FANUC robot to a working state. It had sat unused in the lab for at least five years and I had no idea where to start. After parsing the sparse documentation, I felt I had some understanding of the architecture and at least how to get started safely. I plugged in the controller, replaced the backup batteries, and tried moving it around. Of course it didn't work, and so it was a few days more of trial and error and poorly translated documentation, but eventually everything was in full working order. The lab PI drew a parallel to Lazarus.</p>
+      <p>Now what? I have a fair amount of 3D printing experience, and I had also been introduced to the concept of metal additive manufacturing. 3D printing with welding tools (known as wire arc additive manufacturing or WAAM), seemed like a very interesting technique and a natural direction to explore. Soon after my first simple test welds with the robot, I developed a software to build .TP code - basically the same as gcode - and made my first walls. With some tuning and help from a WAAM expert, I had minimal edge drooping, no warping, and clean layers.</p>
+      <p>One thing was confusing me, though. I had initially implemented a constant layer height value, directly ported from my experience with FDM printers. However, this didn't translate exactly to WAAM. The weld process is sensitive to tip distance from the work piece, and as the height of my prints grew the layer height as deposited would change. Those errors added up, and turned into a serious problem.</p>
+      <p>This has been fixed before, of course, and in fact a purpose built WAAM setup in the lab had already solved this issue. However, their solution involved a costly and complicated laser-based setup. I found that by monitoring current and voltage during the process, and associating that with tip to workpiece distance, I could actively adjust the layer height during printing, reasonably approximating the layer height error using already available data.</p>
+      <p>This process was very involved, and I had to learn to use the FANUC and all its associated proprietary software, languages, and quirks (RoboGuide, TP, LS, etc). I went through dozens of iterations of Python and C++ programs to process and create paths for the robot, I even explored non-planar and custom optimized slicers. There were many dead ends, but each of those taught me about industrial robotics, software design, and welding.</p>
+    </section>
+  </article>
+
+  <footer>
+    <a href="../">&larr; back</a>
+    <a href="https://github.com/micah-sellers">github</a>
+    <a href="https://www.linkedin.com/in/micah-sellers">linkedin</a>
+    <a href="mailto:micahjtsws@gmail.com">email</a>
+  </footer>
+</main>
+<script src="project.js"></script>
+</body>
+</html>

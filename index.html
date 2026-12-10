@@ -10,8 +10,11 @@
 <meta name="description" content="Micah Sellers, mechatronics and robotics engineering student at the University of Alberta.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400&display=swap" rel="stylesheet">
 <script defer src="https://cloud.umami.is/script.js" data-website-id="1aeccdb0-679f-4dd8-a84f-d0da7af9dc44"></script>
+<script defer src="prefetch.js"></script>
+<link rel="prefetch" href="projects/project.css">
+<link rel="prefetch" href="projects/project.js">
 <script>
 // dark from 8 pm to 7 am in the visitor's local time; runs before first paint so there's no flash,
 // and flips on its own if the page is left open across 7:00 or 20:00
@@ -48,10 +51,18 @@ header{grid-column:1/-1}
 h1{font:inherit;font-weight:500}
 header p{color:var(--dim)}
 
-/* project index */
-.work{grid-column:1;align-self:center;list-style:none}
-.work a{display:flex;justify-content:space-between;gap:2ch;padding:3px 0;transition:color .15s}
-.work span{color:var(--dim);transition:color .15s}
+/* project index + work experience */
+/* projects and work experience centred together in the column, with a clear gap between */
+.lists{grid-column:1;align-self:center}
+.lists .exp{padding-top:clamp(36px,7vh,56px);opacity:.9;transition:opacity .15s}   /* secondary to projects; full strength on hover */
+.lists .exp:hover,.lists .exp:focus-within{opacity:1}
+.lists h2{font:400 11.5px/1.6 'IBM Plex Sans',system-ui,sans-serif;letter-spacing:.02em;color:var(--dim);margin-bottom:4px}
+.work,.jobs{list-style:none}
+.work a,.jobs a{display:flex;justify-content:space-between;gap:2ch;padding:3px 0;transition:color .15s}
+.work span,.jobs span{color:var(--dim);transition:color .15s}
+/* hovering a row in either list fades every other row in both */
+.lists:has(.jobs a:hover) .work a,.lists:has(.jobs a:hover) .work span,
+.lists:has(.work.live) .jobs a,.lists:has(.work.live) .jobs span{color:var(--faint)}
 .work.live a,.work.live span{color:var(--faint)}
 .work.live a.on{color:var(--ink)}
 .work.live a.on span{color:var(--dim)}
@@ -62,7 +73,7 @@ header p{color:var(--dim)}
 .preview{grid-column:2;align-self:center;display:grid;grid-template-rows:312px 6.4em;row-gap:16px}
 /* glyph size follows the bake: any cols x rows is scaled to fit the 360 x 312 slot (--cols/--rows set from the JSON) */
 .preview pre{--cols:100;--rows:48;width:calc(var(--cols) * .6em);height:calc(var(--rows) * 1.0833em);overflow:visible;
-  font-size:min(calc(360px / (var(--cols) * .6)),calc(312px / (var(--rows) * 1.0833)));line-height:1.0833;font-family:'IBM Plex Mono',ui-monospace,Menlo,Consolas,monospace;white-space:pre;color:var(--ink);user-select:none}
+  font-size:min(calc(360px / (var(--cols) * .6)),calc(312px / (var(--rows) * 1.0833)));line-height:1.0833;font-family:'IBM Plex Mono',ui-monospace,Menlo,Consolas,monospace;white-space:pre;color:var(--ink);user-select:none;cursor:pointer}
 .preview p{max-width:40ch;color:var(--dim)}
 
 footer{grid-column:1;display:flex;flex-wrap:wrap;gap:0 3ch}
@@ -87,7 +98,8 @@ footer a:hover{color:var(--ink)}
   .preview{display:contents}
   .preview pre{grid-row:2;justify-self:center;align-self:start;
     font-size:min(calc(360px / (var(--cols) * .6)),calc((100vw - 2 * var(--pad)) / (var(--cols) * .6)),calc((100dvh - 400px) / (var(--rows) * 1.0833)))}   /* fit width and height */
-  .work{grid-row:3;align-self:start}
+  .lists{grid-row:3;align-self:start}
+  .lists .exp{padding-top:28px}
   .preview p{grid-row:4;overflow:hidden}
   footer{grid-row:5;padding-right:90px}
   /* no hover on touch: keep the tapped project highlighted */
@@ -106,15 +118,29 @@ footer a:hover{color:var(--ink)}
   </header>
 
   <!-- Edit projects here. data-frames: a turntable baked by tools/ascii-bake from the project's STL.
-       No href: the lines only drive the preview. tabindex keeps them reachable by keyboard. -->
+       href: the project page (also opened by clicking the preview). On touch, the first tap only previews. -->
+  <nav class="lists">
+  <div class="proj">
+  <h2>projects</h2>
   <ul class="work" id="work">
-    <li><a tabindex="0" data-frames="models/robot.json"
-      data-desc="Sensor acquisition and adaptive layer height control on a FANUC robot WAAM cell with a Lincoln Power Wave.">adaptive layer height <span>robot</span></a></li>
-    <li><a tabindex="0" data-frames="models/thermalvideo.json"
-      data-desc="Thermal imaging pipeline for wire arc additive manufacturing at the Canadian Centre for Welding and Joining.">waam thermal pipeline <span>thermal camera</span></a></li>
-    <li><a tabindex="0" data-frames="models/260car.json"
-      data-desc="Omnidirectional warehouse delivery robot for my mechatronics design course: mecanum drive, four NEMA 17 steppers, dual-core Pico W firmware with BLE control.">mctr 260 robot <span>mechatronics</span></a></li>
+    <li><a href="projects/robot.html" data-frames="models/robot.json"
+      data-desc="Revived an unused FANUC robot for metal 3D printing and wrote software to dynamically correct layer height mid print.">robot control <span>CCWJ</span></a></li>
+    <!-- archived: projects/thermal.html still exists; put this row back to list it again
+    <li><a href="projects/thermal.html" data-frames="models/thermalvideo.json"
+      data-desc="Thermal imaging pipeline for wire arc additive manufacturing at the Canadian Centre for Welding and Joining.">waam thermal pipeline <span>CCWJ</span></a></li>
+    -->
+    <li><a href="projects/mctr260.html" data-frames="models/260car.json"
+      data-desc="Built a warehouse delivery robot, discovering the importance of modular design, effective teamwork, and building systems thinking.">mctr 260 robot <span>coursework</span></a></li>
   </ul>
+  </div>
+
+  <div class="exp">
+  <h2>work experience</h2>
+  <ul class="jobs">
+    <li><a href="https://www.linkedin.com/in/micah-sellers">linkedin</a></li>
+  </ul>
+  </div>
+  </nav>
 
   <div class="preview" aria-hidden="true">
     <pre id="ascii"></pre>
@@ -123,7 +149,6 @@ footer a:hover{color:var(--ink)}
 
   <footer>
     <a href="https://github.com/micah-sellers">github</a>
-    <a href="https://www.linkedin.com/in/micah-sellers">linkedin</a>
     <a href="mailto:micahjtsws@gmail.com">email</a>
   </footer>
 </main>
@@ -148,7 +173,7 @@ const REDUCED = matchMedia("(prefers-reduced-motion: reduce)").matches;
     if (!url) return null;
     if (!bakes[url]) {
       bakes[url] = { ready: null };
-      fetch(url).then((r) => { if (!r.ok) throw new Error(r.status); return r.json(); })
+      fetch(url, { priority: a === cur ? "high" : "low" }).then((r) => { if (!r.ok) throw new Error(r.status); return r.json(); })
         .then((j) => { bakes[url].ready = j; if (a === cur) { swapT = 0; kick(); } })
         .catch((e) => console.warn("preview: could not load", url, e));
     }
@@ -187,7 +212,15 @@ const REDUCED = matchMedia("(prefers-reduced-motion: reduce)").matches;
     links.forEach((l) => l.classList.toggle("on", l === a));
     cur = a; swapT = REDUCED ? 1 : 0; desc.textContent = a.dataset.desc; kick();
   }
-  links.forEach((a) => { a.addEventListener("pointerenter", () => select(a)); a.addEventListener("focus", () => select(a)); a.addEventListener("click", () => select(a)); });
+  // mouse/keyboard: hover previews, click opens. touch: first tap previews, second tap opens.
+  let touch = false;
+  addEventListener("pointerdown", (e) => { touch = e.pointerType === "touch"; }, true);
+  links.forEach((a) => {
+    a.addEventListener("pointerenter", (e) => { if (e.pointerType !== "touch") select(a); });
+    a.addEventListener("focus", () => { if (!touch) select(a); });
+    a.addEventListener("click", (e) => { if (touch && a !== cur) { e.preventDefault(); select(a); } });
+  });
+  pre.addEventListener("click", () => { location.href = cur.href; });
   list.addEventListener("pointerenter", () => list.classList.add("live"));
   list.addEventListener("pointerleave", () => { if (!list.contains(document.activeElement)) list.classList.remove("live"); });
   list.addEventListener("focusin", () => list.classList.add("live"));

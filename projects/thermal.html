@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>waam thermal pipeline · Micah Sellers</title>
+<link rel="icon" type="image/png" sizes="32x32" href="../icons/favicon-32.png">
+<link rel="icon" type="image/png" sizes="512x512" href="../icons/favicon-512.png">
+<link rel="apple-touch-icon" sizes="180x180" href="../icons/apple-touch-icon.png">
+<meta name="description" content="Thermal imaging pipeline for wire arc additive manufacturing at the Canadian Centre for Welding and Joining.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<script defer src="https://cloud.umami.is/script.js" data-website-id="1aeccdb0-679f-4dd8-a84f-d0da7af9dc44"></script>
+<script defer src="../prefetch.js"></script>
+<link rel="preload" href="../models/thermalvideo.json" as="fetch" crossorigin>
+<script>
+// same clock theme as index.html: dark from 8 pm to 7 am local
+let themeTimer = 0;
+function theme() {
+  const d = new Date(), h = d.getHours();
+  document.documentElement.dataset.theme = h >= 20 || h < 7 ? "dark" : "light";
+  const next = new Date(d); next.setMinutes(0, 0, 0);
+  next.setHours(h < 7 ? 7 : h < 20 ? 20 : 31);
+  clearTimeout(themeTimer); themeTimer = setTimeout(theme, next - d + 500);
+}
+theme();
+addEventListener("pageshow", (e) => { if (e.persisted) theme(); });
+</script>
+<link rel="stylesheet" href="project.css">
+</head>
+<body data-frames="../models/thermalvideo.json" data-hover="clip">
+<div class="bg" id="bg" aria-hidden="true"></div>
+<main>
+  <header>
+    <a href="../"><h1>Micah Sellers</h1></a>
+  </header>
+
+  <article>
+    <div>
+      <h2>waam thermal pipeline <span>CCWJ</span></h2>
+      <p class="lead">Thermal imaging pipeline for wire arc additive manufacturing at the Canadian Centre for Welding and Joining.</p>
+    </div>
+
+    <!-- Write-up goes here. Each <section> is one short block; delete the .todo ones as you fill them. -->
+    <section>
+      <h3>problem</h3>
+      <p class="todo">[ what needed solving, and why it mattered ]</p>
+    </section>
+    <section>
+      <h3>approach</h3>
+      <p class="todo">[ what you built, the key decisions ]</p>
+    </section>
+    <section>
+      <h3>result</h3>
+      <p class="todo">[ what worked, numbers, what you'd change ]</p>
+    </section>
+  </article>
+
+  <footer>
+    <a href="../">&larr; back</a>
+    <a href="https://github.com/micah-sellers">github</a>
+    <a href="https://www.linkedin.com/in/micah-sellers">linkedin</a>
+    <a href="mailto:micahjtsws@gmail.com">email</a>
+  </footer>
+</main>
+<script src="project.js"></script>
+</body>
+</html>
