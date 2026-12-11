@@ -145,3 +145,50 @@
   addEventListener("resize", size);
   size();
 })();
+
+/* Pictures in the text (<a class="pic" href="..." title="caption">). A plain click opens the
+   picture in a lightbox over the page; modified clicks still open it in a new tab as a normal link.
+   Click or tap anywhere, or press Esc, to close; arrow keys step through the page's pictures. */
+(() => {
+  const pics = () => [...document.querySelectorAll("a.pic")];
+  const caption = (a) => (a.title || a.textContent).trim();
+  for (const a of pics()) if (!a.textContent.trim() && !a.getAttribute("aria-label"))
+    a.setAttribute("aria-label", caption(a) ? "picture: " + caption(a) : "picture");
+
+  let box, img, cap, count, at = 0, from = null;
+  function build() {
+    box = document.createElement("dialog");
+    box.className = "lightbox";
+    box.setAttribute("aria-label", "picture");
+    box.innerHTML = '<figure><img alt=""><figcaption><span class="cap"></span><span class="count"></span></figcaption></figure>';
+    img = box.querySelector("img"); cap = box.querySelector(".cap"); count = box.querySelector(".count");
+    img.addEventListener("load", () => img.classList.add("ready"));
+    img.addEventListener("error", () => { cap.textContent = "couldn't load " + decodeURI(img.src.split("/").slice(-2).join("/")); cap.className = "cap err"; });
+    box.addEventListener("click", () => box.close());
+    box.addEventListener("close", () => { img.removeAttribute("src"); from?.focus({ preventScroll: true }); });
+    box.addEventListener("keydown", (e) => {
+      const list = pics();
+      if (list.length < 2) return;
+      if (e.key === "ArrowRight") show(list, (at + 1) % list.length);
+      else if (e.key === "ArrowLeft") show(list, (at - 1 + list.length) % list.length);
+    });
+    document.body.appendChild(box);
+  }
+  function show(list, i) {
+    at = i; from = list[i];
+    img.classList.remove("ready");
+    cap.className = "cap";
+    cap.textContent = caption(list[i]);
+    img.alt = caption(list[i]);
+    count.textContent = list.length > 1 ? `${i + 1} / ${list.length}` : "";
+    img.src = list[i].href;
+  }
+  document.addEventListener("click", (e) => {
+    const a = e.target.closest?.("a.pic");
+    if (!a || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    e.preventDefault();
+    if (!box) build();
+    show(pics(), pics().indexOf(a));
+    box.showModal();
+  });
+})();
