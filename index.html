@@ -102,11 +102,21 @@ footer a:hover{color:var(--ink)}
   .lists .exp{padding-top:28px}
   .preview p{grid-row:4;overflow:hidden}
   footer{grid-row:5;padding-right:90px}
-  /* no hover on touch: keep the tapped project highlighted */
-  .work a,.work span{color:var(--faint)}
-  .work a.on{color:var(--ink)}
+  /* no hover on touch, so each project is a card that reads as tappable. The first tap previews it
+     (see the script below); the previewed card is outlined in ink and says "open", which the second tap does. */
+  .work{display:flex;flex-direction:column;gap:8px}
+  .work a{align-items:center;padding:10px 14px;border:1px solid var(--faint);border-radius:10px;color:var(--dim);
+    transition:color .15s,border-color .15s,background-color .15s;-webkit-tap-highlight-color:transparent}
+  .work a span{margin-left:auto;color:var(--faint)}
+  .work a::after{content:"\2192";color:var(--faint);transition:color .15s}
+  .work.live a:not(.on){color:var(--dim)}                  /* a tap also sets .live; keep the cards as they are */
+  .work a.on{color:var(--ink);border-color:var(--ink)}
   .work a.on span{color:var(--dim)}
+  .work a.on::after{content:"open \2192";color:var(--ink)}
+  .work a:active{background:color-mix(in oklab,var(--faint) 30%,var(--paper))}
+  .work a,.work a::after{white-space:nowrap}
 }
+@media (max-width:360px){.work a span{display:none}}      /* smallest phones: room for the name and "open" only */
 @media (prefers-reduced-motion:reduce){.orrery{animation:none;transition:none}}
 /* index sits left of the project pages: arriving here, the page you left slides off right
    (project.css has the other direction) */
