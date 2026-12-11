@@ -22,7 +22,7 @@ Or attach it to some words (they get a dotted underline, the icon follows them):
     and made <a class="pic" href="../pictures/robot/first-walls.jpg" title="first test walls">my first walls</a>.
 
 Clicking opens the picture over the page; click anywhere or press Esc to close, and the arrow keys
-step through every picture on that page in order. If a page has no `title`, the linked words are
+step through every picture on that page in order. If a link has no `title`, the linked words are
 used as the caption.
 
 ## Things that will bite
