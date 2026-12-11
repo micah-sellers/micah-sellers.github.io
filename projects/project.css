@@ -63,3 +63,36 @@ footer a:hover{color:var(--ink)}
 }
 @keyframes vt-out{to{opacity:0;transform:translateX(var(--vt-dx))}}
 @keyframes vt-in{from{opacity:0;transform:translateX(var(--vt-dx))}}
+
+/* pictures in the text: <a class="pic" href="../pictures/<project>/<file>" title="caption">words</a>.
+   Any words inside get a dotted underline; the little frame icon follows them (or stands alone
+   when the link is empty). project.js opens the picture in a lightbox. */
+.pic{color:inherit;text-decoration:underline dotted var(--faint);text-underline-offset:3px;transition:color .15s,text-decoration-color .15s}
+.pic::after{content:"";display:inline-block;width:1.05em;height:1.05em;vertical-align:-.17em;margin-left:.3ch;
+  background:var(--dim);transition:background .15s;
+  -webkit-mask:var(--pic-icon) center/contain no-repeat;mask:var(--pic-icon) center/contain no-repeat;
+  --pic-icon:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.3'%3E%3Crect x='1.5' y='2.5' width='13' height='11'/%3E%3Cpath d='M1.5 11.5l4-4 3 3 2-2 4 4'/%3E%3Ccircle cx='11' cy='5.6' r='1.1'/%3E%3C/svg%3E")}
+.pic:empty{text-decoration:none}
+.pic:empty::after{margin-left:0}
+.pic:hover{text-decoration-color:var(--ink)}
+.pic:hover::after{background:var(--ink)}
+
+/* the lightbox: a <dialog> in the top layer, the page washed out behind it in the paper colour */
+.lightbox{position:fixed;inset:0;width:100%;height:100%;max-width:none;max-height:none;margin:0;border:0;padding:var(--pad);
+  background:transparent;color:var(--ink);font:inherit;display:none;flex-direction:column;align-items:center;justify-content:center;gap:1.2em;cursor:zoom-out}
+.lightbox[open]{display:flex}
+.lightbox::backdrop{background:color-mix(in oklab,var(--paper) 94%,transparent)}
+.lightbox img{display:block;max-width:100%;max-height:calc(100vh - 2 * var(--pad) - 4em);max-height:calc(100dvh - 2 * var(--pad) - 4em);
+  object-fit:contain;box-shadow:0 0 0 1px var(--faint);background:var(--paper);opacity:0;transition:opacity .2s}
+.lightbox img.ready{opacity:1}
+.lightbox figcaption{display:flex;gap:3ch;justify-content:space-between;width:min(100%,60ch);color:var(--dim)}
+.lightbox figcaption span:empty{display:none}
+.lightbox figure{display:contents}
+.lightbox .err{color:var(--dim);font-style:italic}
+body:has(.lightbox[open]){overflow:hidden}
+@media (prefers-reduced-motion:no-preference){
+  .lightbox[open]{animation:.18s ease-out both lb-in}
+  .lightbox[open]::backdrop{animation:.18s ease-out both lb-fade}
+}
+@keyframes lb-in{from{opacity:0;transform:scale(.985)}}
+@keyframes lb-fade{from{opacity:0}}
